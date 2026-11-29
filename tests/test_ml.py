@@ -1,15 +1,18 @@
-"""Tests for hfin_ml next-day direction baseline."""
+"""Tests for hfin_ml next-day direction models."""
 
 import unittest
 from pathlib import Path
 
 from hfin_ml import (
+    FEATURE_NAMES,
     accuracy,
     build_dataset,
     load_closes,
+    load_closes_volumes,
     logistic_accuracy,
     majority_predictions,
     persistence_predictions,
+    random_forest_accuracy,
     run,
     train_test_split_by_date,
 )
@@ -17,36 +20,66 @@ from hfin_ml import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Steady ~+1% a day: every next-day move is up.
-STEADY_UP = [100 + i for i in range(12)]
+STEADY_UP = [100 + i for i in range(30)]
 
 # Alternating +10% / -10% days: tomorrow always reverses today.
 ALTERNATING = [100.0]
-for _ in range(11):
+for _ in range(29):
     ALTERNATING.append(
         ALTERNATING[-1] * 1.10 if len(ALTERNATING) % 2 == 1 else ALTERNATING[-1] * 0.90
     )
+
+# Volumes rising 100 shares a day, aligned with STEADY_UP.
+RISING_VOLUMES = [1000 + 100 * j for j in range(30)]
 
 
 class TestBuildDataset(unittest.TestCase):
     def test_steady_up_features(self):
         features, targets = build_dataset(STEADY_UP)
-        self.assertEqual(len(features), 6)
-        self.assertEqual(targets, [1] * 6)
-        # First sample: yesterday's return = 105/104 - 1, 5-day mean
-        # of the first five returns.
-        self.assertAlmostEqual(features[0][0], 0.961538, places=4)
-        self.assertAlmostEqual(features[0][1], 0.980581, places=4)
+        self.assertEqual(len(features), 9)
+        self.assertEqual(targets, [1] * 9)
+        self.assertEqual(len(features[0]), 5)
+        # First sample (i=20): yesterday's return = 100/119,
+        # 5/10/20-day means of the returns before it.
+        self.assertAlmostEqual(features[0][0], 0.840336, places=4)
+        self.assertAlmostEqual(features[0][1], 0.854826, places=4)
+        self.assertAlmostEqual(features[0][2], 0.873913, places=4)
+        self.assertAlmostEqual(features[0][3], 0.915787, places=4)
+        # No volumes given: the volume feature is 0.0.
+        self.assertEqual(features[0][4], 0.0)
+
+    def test_volume_feature(self):
+        features, _ = build_dataset(STEADY_UP, RISING_VOLUMES)
+        # First sample (i=20): volume change from day 19 to day 20
+        # is 100 / 2900.
+        self.assertAlmostEqual(features[0][4], 3.448276, places=4)
+        # Later sample (i=25): 100 / 3400.
+        self.assertAlmostEqual(features[5][4], 2.941176, places=4)
+
+    def test_zero_volume_day_does_not_crash(self):
+        # The real CSV has a zero-volume day (2026-06-12); a zero
+        # previous volume must not raise, it reads as no change.
+        volumes = RISING_VOLUMES[:]
+        volumes[19] = 0
+        features, _ = build_dataset(STEADY_UP, volumes)
+        self.assertEqual(features[0][4], 0.0)
 
     def test_alternating_targets(self):
         features, targets = build_dataset(ALTERNATING)
-        self.assertEqual(len(features), 6)
+        self.assertEqual(len(features), 9)
         # Tomorrow always reverses today, so every target is the
         # opposite of yesterday's direction.
-        self.assertEqual(targets, [0, 1, 0, 1, 0, 1])
+        self.assertEqual(targets, [1, 0, 1, 0, 1, 0, 1, 0, 1])
 
     def test_needs_enough_closes(self):
+        # 21 closes give only 20 returns -- not enough for the
+        # 20-day momentum feature, which needs i=20 to exist.
         with self.assertRaises(ValueError):
-            build_dataset([100] * 7)
+            build_dataset([100] * 21)
+
+    def test_volumes_must_align(self):
+        with self.assertRaises(ValueError):
+            build_dataset(STEADY_UP, [1000] * 10)
 
     def test_no_lookahead(self):
         # Changing only the LAST close must change only the last
@@ -58,6 +91,11 @@ class TestBuildDataset(unittest.TestCase):
         self.assertEqual(new_targets[:-1], base_targets[:-1])
         self.assertNotEqual(new_targets[-1], base_targets[-1])
 
+    def test_feature_names(self):
+        self.assertEqual(len(FEATURE_NAMES), 5)
+        self.assertIn("mean_return_20d_pct", FEATURE_NAMES)
+        self.assertIn("volume_change_pct", FEATURE_NAMES)
+
 
 class TestSplit(unittest.TestCase):
     def test_chronological_split(self):
@@ -65,7 +103,7 @@ class TestSplit(unittest.TestCase):
         x_train, y_train, x_test, y_test = train_test_split_by_date(
             features, targets, 0.25
         )
-        self.assertEqual(len(y_train), 4)
+        self.assertEqual(len(y_train), 7)
         self.assertEqual(len(y_test), 2)
         # Order preserved: train first, test last, nothing shuffled.
         self.assertEqual(y_train + y_test, targets)
@@ -103,16 +141,24 @@ class TestBaselines(unittest.TestCase):
             accuracy([], [])
 
 
-class TestLogistic(unittest.TestCase):
-    def test_learns_perfect_reversal(self):
+class TestModels(unittest.TestCase):
+    def test_logistic_learns_perfect_reversal(self):
         # Alternating series: the sign of yesterday's return perfectly
         # predicts tomorrow, so logistic regression should nail it.
         features, targets = build_dataset(ALTERNATING)
         x_train, y_train, x_test, y_test = train_test_split_by_date(
             features, targets, 0.25
         )
+        self.assertAlmostEqual(logistic_accuracy(x_train, y_train, x_test, y_test), 1.0)
+
+    def test_random_forest_learns_perfect_reversal(self):
+        # Same pattern: a 200-tree forest should also nail it.
+        features, targets = build_dataset(ALTERNATING)
+        x_train, y_train, x_test, y_test = train_test_split_by_date(
+            features, targets, 0.25
+        )
         self.assertAlmostEqual(
-            logistic_accuracy(x_train, y_train, x_test, y_test), 1.0
+            random_forest_accuracy(x_train, y_train, x_test, y_test), 1.0
         )
 
 
@@ -120,10 +166,11 @@ class TestRealDataset(unittest.TestCase):
     def test_real_csv_run(self):
         results = run(REPO_ROOT / "hfin_stock_data.csv")
         self.assertEqual(results["n_days"], 106)
-        self.assertEqual(results["n_samples"], 100)
-        self.assertEqual(results["n_train"], 80)
-        self.assertEqual(results["n_test"], 20)
-        for key in ("logistic", "persistence", "majority"):
+        self.assertEqual(results["n_samples"], 85)
+        self.assertEqual(results["n_train"], 68)
+        self.assertEqual(results["n_test"], 17)
+        self.assertEqual(results["n_features"], 5)
+        for key in ("logistic", "random_forest", "persistence", "majority"):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
 
@@ -139,6 +186,20 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(dates, sorted(dates))
         self.assertEqual(str(dates[0]), "2026-03-15")
         self.assertEqual(str(dates[-1]), "2026-11-06")
+
+    def test_load_closes_volumes(self):
+        triples = load_closes_volumes(REPO_ROOT / "hfin_stock_data.csv")
+        self.assertEqual(len(triples), 106)
+        dates = [d for d, _, _ in triples]
+        self.assertEqual(dates, sorted(dates))
+        # Volumes are never negative; one real trading day
+        # (2026-06-12) recorded zero traded shares.
+        self.assertTrue(all(v >= 0 for _, _, v in triples))
+        zero_days = [d for d, _, v in triples if v == 0]
+        self.assertEqual([str(d) for d in zero_days], ["2026-06-12"])
+        # Volumes line up with the closes loader.
+        pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
+        self.assertEqual([(d, c) for d, c, _ in triples], pairs)
 
 
 if __name__ == "__main__":
