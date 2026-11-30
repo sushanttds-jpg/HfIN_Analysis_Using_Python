@@ -15,6 +15,14 @@ cannot beat "tomorrow moves like today" has learned nothing:
   * persistence -- predict tomorrow's direction = today's direction
   * majority   -- always predict the more common direction in training
 
+A single train/test split can flatter or damn a model by luck of
+which weeks land in the test set, so the same comparison is also run
+as a walk-forward evaluation: train on the first 40 samples, predict
+the next 10, grow the training set by 10, repeat until the data runs
+out. The pooled accuracy across all folds, and how many of the up
+days the logistic model missed (error analysis), are the honest
+numbers. See the README for the reading of the results.
+
 With only 106 trading days this is a baseline, not a trading signal.
 See the README for the honest reading of the results.
 """
@@ -139,6 +147,30 @@ def accuracy(predictions, targets):
     return correct / len(targets)
 
 
+def confusion_counts(predictions, targets):
+    """Confusion counts with "up" (1) as the positive class.
+
+    Returns {"tp": up predicted up, "fn": up predicted down
+    (missed up days), "fp": down predicted up, "tn": down
+    predicted down}. The fn count is the error analysis that
+    matters most here: up days are rare in this dataset, so a
+    model can score well while missing every single one.
+    """
+    if len(predictions) != len(targets) or not targets:
+        raise ValueError("predictions and targets must be non-empty and equal length")
+    counts = {"tp": 0, "fn": 0, "fp": 0, "tn": 0}
+    for prediction, target in zip(predictions, targets):
+        if target == 1 and prediction == 1:
+            counts["tp"] += 1
+        elif target == 1:
+            counts["fn"] += 1
+        elif prediction == 1:
+            counts["fp"] += 1
+        else:
+            counts["tn"] += 1
+    return counts
+
+
 def persistence_predictions(features):
     """Tomorrow moves the same way as today: up if yesterday's return > 0."""
     return [1 if row[0] > 0 else 0 for row in features]
@@ -151,14 +183,28 @@ def majority_predictions(train_targets, n):
     return [majority] * n
 
 
+def _predict_with_fallback(make_model, x_train, y_train, x_test):
+    """Fit a model and predict, falling back to the majority class
+    when the training slice holds only one class. Scikit-learn
+    refuses to fit a classifier on a single class, which can happen
+    in the first walk-forward folds of a small or one-sided dataset
+    (e.g. a long down-trend where every early target is 0)."""
+    if len(set(y_train)) < 2:
+        return majority_predictions(y_train, len(x_test))
+    model = make_model()
+    model.fit(x_train, y_train)
+    return model.predict(x_test).tolist()
+
+
 def logistic_accuracy(x_train, y_train, x_test, y_test):
     """Accuracy of a scaled logistic regression on the test set."""
-    model = make_pipeline(
-        StandardScaler(),
-        LogisticRegression(max_iter=1000),
+    predictions = _predict_with_fallback(
+        lambda: make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)),
+        x_train,
+        y_train,
+        x_test,
     )
-    model.fit(x_train, y_train)
-    return accuracy(model.predict(x_test).tolist(), y_test)
+    return accuracy(predictions, y_test)
 
 
 def random_forest_accuracy(x_train, y_train, x_test, y_test):
@@ -167,9 +213,111 @@ def random_forest_accuracy(x_train, y_train, x_test, y_test):
     Trees need no scaling; random_state is fixed so runs are
     deterministic.
     """
-    model = RandomForestClassifier(n_estimators=200, random_state=42)
-    model.fit(x_train, y_train)
-    return accuracy(model.predict(x_test).tolist(), y_test)
+    predictions = _predict_with_fallback(
+        lambda: RandomForestClassifier(n_estimators=200, random_state=42),
+        x_train,
+        y_train,
+        x_test,
+    )
+    return accuracy(predictions, y_test)
+
+
+def walk_forward(features, targets, initial_train=40, step=10):
+    """Expanding-window (walk-forward) evaluation of both models.
+
+    Train on the first initial_train samples, predict the next step
+    samples, then grow the training set by step and repeat until the
+    data runs out. Every fold's test set is strictly after its
+    training set -- no look-ahead, and no single lucky (or unlucky)
+    test window decides the result the way one train/test split can.
+
+    Returns a dict with per-fold results ("folds": each fold's train
+    / test sizes, the four accuracies, and the logistic model's
+    confusion counts) plus pooled accuracies over all fold test
+    predictions combined, the total up days in those test folds, and
+    how many of them the logistic model missed ("logistic_missed_up").
+    """
+    if len(features) != len(targets):
+        raise ValueError("features and targets must be equal length")
+    if not isinstance(initial_train, int) or initial_train < 1:
+        raise ValueError("initial_train must be a positive integer")
+    if not isinstance(step, int) or step < 1:
+        raise ValueError("step must be a positive integer")
+    if initial_train >= len(targets):
+        raise ValueError("initial_train must be smaller than the number of samples")
+    folds = []
+    pooled = {"logistic": [], "random_forest": [], "persistence": [], "majority": []}
+    pooled_targets = []
+    start = initial_train
+    fold_no = 1
+    while start < len(targets):
+        end = min(start + step, len(targets))
+        x_train, y_train = features[:start], targets[:start]
+        x_test, y_test = features[start:end], targets[start:end]
+        fold_predictions = {
+            "logistic": _predict_with_fallback(
+                lambda: make_pipeline(
+                    StandardScaler(), LogisticRegression(max_iter=1000)
+                ),
+                x_train,
+                y_train,
+                x_test,
+            ),
+            "random_forest": _predict_with_fallback(
+                lambda: RandomForestClassifier(n_estimators=200, random_state=42),
+                x_train,
+                y_train,
+                x_test,
+            ),
+            "persistence": persistence_predictions(x_test),
+            "majority": majority_predictions(y_train, len(y_test)),
+        }
+        folds.append(
+            {
+                "fold": fold_no,
+                "n_train": len(y_train),
+                "n_test": len(y_test),
+                "logistic": accuracy(fold_predictions["logistic"], y_test),
+                "random_forest": accuracy(fold_predictions["random_forest"], y_test),
+                "persistence": accuracy(fold_predictions["persistence"], y_test),
+                "majority": accuracy(fold_predictions["majority"], y_test),
+                "logistic_confusion": confusion_counts(
+                    fold_predictions["logistic"], y_test
+                ),
+            }
+        )
+        for key, predictions in pooled.items():
+            predictions.extend(fold_predictions[key])
+        pooled_targets.extend(y_test)
+        start = end
+        fold_no += 1
+    pooled_confusion = confusion_counts(pooled["logistic"], pooled_targets)
+    return {
+        "folds": folds,
+        "n_folds": len(folds),
+        "n_test_total": len(pooled_targets),
+        "n_up_total": sum(pooled_targets),
+        "logistic": accuracy(pooled["logistic"], pooled_targets),
+        "random_forest": accuracy(pooled["random_forest"], pooled_targets),
+        "persistence": accuracy(pooled["persistence"], pooled_targets),
+        "majority": accuracy(pooled["majority"], pooled_targets),
+        "logistic_missed_up": pooled_confusion["fn"],
+        "logistic_confusion": pooled_confusion,
+    }
+
+
+def walk_forward_run(csv_path=CSV_PATH, initial_train=40, step=10):
+    """Walk-forward evaluation on the CSV; returns a results dict."""
+    triples = load_closes_volumes(csv_path)
+    closes = [close for _, close, _ in triples]
+    volumes = [volume for _, _, volume in triples]
+    features, targets = build_dataset(closes, volumes)
+    results = walk_forward(features, targets, initial_train, step)
+    results["n_days"] = len(closes)
+    results["n_samples"] = len(targets)
+    results["initial_train"] = initial_train
+    results["step"] = step
+    return results
 
 
 def run(csv_path=CSV_PATH, test_fraction=0.2):
@@ -212,6 +360,32 @@ def main():
     print(f"Random forest:       {results['random_forest']:.1%} accuracy")
     print(f"Persistence baseline: {results['persistence']:.1%} accuracy")
     print(f"Majority baseline:    {results['majority']:.1%} accuracy")
+    print()
+    wf = walk_forward_run()
+    print(
+        f"Walk-forward evaluation (expanding window: first "
+        f"{wf['initial_train']} samples train, then {wf['step']} at a "
+        f"time, {wf['n_folds']} folds, {wf['n_test_total']} out-of-sample "
+        f"predictions)"
+    )
+    for fold in wf["folds"]:
+        print(
+            f"Fold {fold['fold']}: train {fold['n_train']} / test "
+            f"{fold['n_test']} — logistic {fold['logistic']:.1%}, "
+            f"forest {fold['random_forest']:.1%}, persistence "
+            f"{fold['persistence']:.1%}, majority {fold['majority']:.1%}"
+        )
+    print(
+        f"Pooled ({wf['n_test_total']} predictions): logistic "
+        f"{wf['logistic']:.1%}, forest {wf['random_forest']:.1%}, "
+        f"persistence {wf['persistence']:.1%}, majority "
+        f"{wf['majority']:.1%}"
+    )
+    print(
+        f"Error analysis: logistic missed {wf['logistic_missed_up']} "
+        f"of {wf['n_up_total']} up days across the folds "
+        f"(it predicted down on those days)"
+    )
 
 
 if __name__ == "__main__":
