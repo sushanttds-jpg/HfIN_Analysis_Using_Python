@@ -7,6 +7,7 @@ from hfin_ml import (
     FEATURE_NAMES,
     accuracy,
     build_dataset,
+    confusion_counts,
     load_closes,
     load_closes_volumes,
     logistic_accuracy,
@@ -15,6 +16,8 @@ from hfin_ml import (
     random_forest_accuracy,
     run,
     train_test_split_by_date,
+    walk_forward,
+    walk_forward_run,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +34,15 @@ for _ in range(29):
 
 # Volumes rising 100 shares a day, aligned with STEADY_UP.
 RISING_VOLUMES = [1000 + 100 * j for j in range(30)]
+
+# Falls 1% a day for the first 25 closes, then rises 1% a day: the
+# first samples' targets are all down, so the first walk-forward
+# fold trains on a single class.
+DOWN_THEN_UP = [100.0]
+for _ in range(24):
+    DOWN_THEN_UP.append(DOWN_THEN_UP[-1] * 0.99)
+for _ in range(15):
+    DOWN_THEN_UP.append(DOWN_THEN_UP[-1] * 1.01)
 
 
 class TestBuildDataset(unittest.TestCase):
@@ -162,6 +174,78 @@ class TestModels(unittest.TestCase):
         )
 
 
+class TestConfusionCounts(unittest.TestCase):
+    def test_counts(self):
+        counts = confusion_counts([1, 0, 1, 1], [1, 1, 0, 1])
+        self.assertEqual(counts, {"tp": 2, "fn": 1, "fp": 1, "tn": 0})
+
+    def test_bad_input(self):
+        with self.assertRaises(ValueError):
+            confusion_counts([1, 0], [1])
+        with self.assertRaises(ValueError):
+            confusion_counts([], [])
+
+
+class TestWalkForward(unittest.TestCase):
+    def test_folds_cover_test_samples(self):
+        # STEADY_UP gives 9 samples, all up. initial 4, step 2:
+        # folds train 4/6/8, test 2/2/1.
+        features, targets = build_dataset(STEADY_UP)
+        results = walk_forward(features, targets, initial_train=4, step=2)
+        self.assertEqual(results["n_folds"], 3)
+        self.assertEqual(results["n_test_total"], 5)
+        self.assertEqual([fold["n_train"] for fold in results["folds"]], [4, 6, 8])
+        self.assertEqual([fold["n_test"] for fold in results["folds"]], [2, 2, 1])
+        self.assertEqual(results["n_up_total"], 5)
+        self.assertEqual(results["logistic_missed_up"], 0)
+        for key in ("logistic", "random_forest", "persistence", "majority"):
+            self.assertGreaterEqual(results[key], 0.0)
+            self.assertLessEqual(results[key], 1.0)
+        # Steady up: every model and baseline predicts up every time.
+        self.assertEqual(results["logistic"], 1.0)
+        self.assertEqual(results["random_forest"], 1.0)
+
+    def test_no_lookahead(self):
+        # Flipping only the LAST target must not change the earlier
+        # folds -- their training and test data are all before it.
+        features, targets = build_dataset(STEADY_UP)
+        first = walk_forward(features, targets, initial_train=4, step=2)
+        changed_targets = targets[:-1] + [0]
+        second = walk_forward(features, changed_targets, initial_train=4, step=2)
+        self.assertEqual(first["folds"][0], second["folds"][0])
+        self.assertEqual(first["folds"][1], second["folds"][1])
+        self.assertNotEqual(first["folds"][2], second["folds"][2])
+
+    def test_single_class_train_falls_back(self):
+        # First 4 sample targets are all down, so fold 0 trains on a
+        # single class -- it must fall back to predicting down, not
+        # crash inside sklearn.
+        features, targets = build_dataset(DOWN_THEN_UP)
+        self.assertEqual(len(features), 19)
+        self.assertEqual(targets[:4], [0, 0, 0, 0])
+        results = walk_forward(features, targets, initial_train=4, step=3)
+        self.assertEqual(results["n_folds"], 5)
+        self.assertEqual(results["n_test_total"], 15)
+        self.assertEqual(results["n_up_total"], 15)
+        # Fold 0's test days are all up; the fallback predicts down.
+        self.assertEqual(results["folds"][0]["logistic"], 0.0)
+        self.assertEqual(results["folds"][0]["majority"], 0.0)
+        for key in ("logistic", "random_forest", "persistence", "majority"):
+            self.assertGreaterEqual(results[key], 0.0)
+            self.assertLessEqual(results[key], 1.0)
+
+    def test_bad_params(self):
+        features, targets = build_dataset(STEADY_UP)
+        with self.assertRaises(ValueError):
+            walk_forward(features, targets, initial_train=0, step=2)
+        with self.assertRaises(ValueError):
+            walk_forward(features, targets, initial_train=4, step=0)
+        with self.assertRaises(ValueError):
+            walk_forward(features, targets, initial_train=9, step=2)
+        with self.assertRaises(ValueError):
+            walk_forward(features[:-1], targets, initial_train=4, step=2)
+
+
 class TestRealDataset(unittest.TestCase):
     def test_real_csv_run(self):
         results = run(REPO_ROOT / "hfin_stock_data.csv")
@@ -173,6 +257,32 @@ class TestRealDataset(unittest.TestCase):
         for key in ("logistic", "random_forest", "persistence", "majority"):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
+
+    def test_walk_forward_real_csv(self):
+        results = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
+        self.assertEqual(results["n_days"], 106)
+        self.assertEqual(results["n_samples"], 85)
+        self.assertEqual(results["n_folds"], 5)
+        self.assertEqual(results["n_test_total"], 45)
+        self.assertEqual(
+            [fold["n_train"] for fold in results["folds"]],
+            [40, 50, 60, 70, 80],
+        )
+        self.assertEqual(
+            [fold["n_test"] for fold in results["folds"]],
+            [10, 10, 10, 10, 5],
+        )
+        self.assertGreater(results["n_up_total"], 0)
+        self.assertLess(results["n_up_total"], 45)
+        self.assertLessEqual(results["logistic_missed_up"], results["n_up_total"])
+        for key in ("logistic", "random_forest", "persistence", "majority"):
+            self.assertGreaterEqual(results[key], 0.0)
+            self.assertLessEqual(results[key], 1.0)
+
+    def test_walk_forward_is_deterministic(self):
+        first = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
+        second = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
+        self.assertEqual(first, second)
 
     def test_run_is_deterministic(self):
         first = run(REPO_ROOT / "hfin_stock_data.csv")

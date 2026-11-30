@@ -98,7 +98,20 @@ Result on the current dataset (106 trading days, 85 samples — the 20-day momen
 | Persistence ("tomorrow moves like today") | 76.5% |
 | Majority (always predict down) | 88.2% |
 
-Honest reading: logistic regression only **ties** the always-down baseline, and the random forest does much worse (58.8%) — it overfits the small training set. The test window was almost all down days (only 2 of 17 up), so a high score here mostly means "predicted down a lot", not skill. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price and volume history alone on this small sample. That is the finding, not a failure: the comparison exists so the next step (more data once the feed unfreezes, error analysis on the up days) has something to beat. One data quirk worth knowing: 2026-06-12 recorded zero traded shares, so its volume change is treated as no change rather than dividing by zero. See `hfin_ml.py` for the split, features, and baselines.
+Honest reading: logistic regression only **ties** the always-down baseline, and the random forest does much worse (58.8%) — it overfits the small training set. The test window was almost all down days (only 2 of 17 up), so a high score here mostly means "predicted down a lot", not skill. That is the finding, not a failure: the comparison exists so the next step (more data once the backfill is approved, features beyond price and volume) has something to beat. One data quirk worth knowing: 2026-06-12 recorded zero traded shares, so its volume change is treated as no change rather than dividing by zero. See `hfin_ml.py` for the split, features, and baselines.
+
+### Walk-forward evaluation
+
+A single split can flatter or damn a model by luck of which weeks land in the test set, so the same comparison is also run as an expanding-window walk-forward: train on the first 40 samples, predict the next 10, grow the training set by 10, repeat — 5 folds, 45 out-of-sample predictions in total.
+
+| Model | Pooled accuracy (45 predictions) |
+|---|---|
+| Logistic regression | 75.6% |
+| Random forest | 64.4% |
+| Persistence ("tomorrow moves like today") | 73.3% |
+| Majority (always predict down) | 77.8% |
+
+Per-fold logistic accuracy swung from 40% to 100% (folds: 70%, 90%, 40%, 90%, 100%) — one test window is not the story. Error analysis: the logistic model missed **10 of the 10 up days** across the folds — it predicted down on every single one, so its 75.6% comes entirely from calling down days right. It does not beat the always-down baseline even over 45 predictions. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price and volume history alone on this small sample. See `walk_forward()` and `confusion_counts()` in `hfin_ml.py`.
 
 ---
 
@@ -152,7 +165,7 @@ Tests cover:
 - Price range sanity checks (negative prices, inverted high/low)
 - Market-open / unfinalized state protection
 - SQLite storage and queries (`hfin_sqlite.py`)
-- Next-day direction models: logistic regression + random forest vs persistence and majority baselines (`hfin_ml.py`)
+- Next-day direction models: logistic regression + random forest vs persistence and majority baselines (`hfin_ml.py`), plus walk-forward evaluation and missed-up-day error analysis
 - Network connection error handling
 - Dry-run non-mutation guarantee
 
@@ -175,12 +188,13 @@ python3 hfin_analysis.py
 - **Automated Feed:** [YONEPSE Public JSON Data Feed](https://shubhamnpk.github.io/yonepse) ([docs](https://shubhamnpk.github.io/yonepse/pages/docs.html)).
   > *Disclaimer: The YONEPSE data feed is a community-maintained third-party scraper feed and is not an official service of NEPSE. The updater cross-checks finalization status and market closure before recording data.*
 
-### ⚠️ Data Freshness (as of Nov 26, 2026)
+### ⚠️ Data Freshness (as of Nov 30, 2026)
 
 - The YONEPSE feed **froze on Nov 6, 2026 (last update 14:59 NPT)** — every symbol, not just HFIN. The latest close in `hfin_stock_data.csv` is therefore Nov 6 (NPR 514.9).
 - The updater (`scripts/update_hfin.py`) and the daily GitHub Actions sync are **not broken**: the updater's duplicate guard correctly sees Nov 6 already recorded and adds nothing, so the workflow has nothing to commit.
-- A second file, `Stock Trading of Hotel Forest Inn Limited.csv`, holds manually added rows through Nov 24 (latest close NPR 475) and matches the core dataset on all 104 overlapping dates — but its Nov 7–24 rows are **not yet verified** (they record closes on Fri Nov 13 and Fri Nov 20 while marking Mon–Thu Nov 9–12 closed, which conflicts with NEPSE's Sun–Thu trading week), so they are **not merged** into `hfin_stock_data.csv` until cross-checked against a second source.
-- Next step: evaluate a replacement live source (e.g. the `nepsepy` client for nepalstock.com.np) and backfill Nov 7–25 from trading days only.
+- **Correction (Nov 29, 2026): NEPSE trades Mon–Fri, 11 AM–3 PM, since Apr 6, 2026** — not Sun–Thu as previously assumed. The Fri Nov 13 and Fri Nov 20 closes are real trading days; Nov 9–12 was the Tihar holiday and Nov 14–16 was Chhath, which is why those days are missing.
+- The missing Nov 13–27 closes (10 trading days, 514.9 → 463.10, −10.1%) have been **verified from two independent sources that agree exactly** (StockNepals and HamroShare; both match the CSV's Nov 6 anchor row), and the legacy `Stock Trading of Hotel Forest Inn Limited.csv` file agrees with them on close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. They are **not merged** into `hfin_stock_data.csv` yet — merging waits on the repo owner's approval of those two sources.
+- Next step: merge the verified Nov 13–27 backfill once approved, then re-run the stats and ML on 116 trading days; the `nepsepy` client remains a candidate live source to test for future daily prices.
 
 ---
 
