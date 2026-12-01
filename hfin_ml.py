@@ -3,10 +3,12 @@
 Second ML step for the repo (3-year plan: HFIN -> HFIN-ML): predict
 whether tomorrow's close is up or down, using only past prices and
 volume. Features are yesterday's return, the 5/10/20-day mean returns
-(momentum at three horizons), and yesterday's volume change. Two
-models are compared on a chronological train/test split (no shuffling
--- this is a time series, so the test set must come after the
-training set):
+(momentum at three horizons), yesterday's volume change, yesterday's
+intraday range (high minus low, as a share of the close -- a
+volatility proxy), and yesterday's traded-value (turnover) change.
+Two models are compared on a chronological train/test split (no
+shuffling -- this is a time series, so the test set must come after
+the training set):
   * logistic regression (Scikit-learn, scaled)
   * random forest (Scikit-learn, 200 trees)
 
@@ -46,6 +48,8 @@ FEATURE_NAMES = [
     "mean_return_10d_pct",
     "mean_return_20d_pct",
     "volume_change_pct",
+    "intraday_range_pct",
+    "turnover_change_pct",
 ]
 
 
@@ -76,7 +80,35 @@ def load_closes(csv_path=CSV_PATH):
     return [(d, c) for d, c, _ in load_closes_volumes(csv_path)]
 
 
-def build_dataset(closes, volumes=None):
+def load_market_rows(csv_path=CSV_PATH):
+    """Chronological (date, close, high, low, volume, value) tuples.
+
+    The full daily row the ML features are built from: close, the
+    day's high and low (for the intraday-range feature), traded
+    quantity, and traded value / turnover (for the turnover-change
+    feature). Skips MARKET CLOSED rows, same as load_closes.
+    """
+    rows = []
+    with open(csv_path, newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            close = row["CLOSE PRICE"].strip()
+            if close.upper() == "MARKET CLOSED":
+                continue
+            rows.append(
+                (
+                    date.fromisoformat(row["BUSINESS DATE"].strip()),
+                    float(close),
+                    float(row["HIGH PRICE"].strip()),
+                    float(row["LOW PRICE"].strip()),
+                    int(float(row["TOTAL TRADED QUANTITY"].strip())),
+                    float(row["TOTAL TRADED VALUE"].strip()),
+                )
+            )
+    rows.sort(key=lambda row: row[0])
+    return rows
+
+
+def build_dataset(closes, volumes=None, highs=None, lows=None, values=None):
     """Features/targets for next-day direction prediction.
 
     For each trading day i (with at least 20 prior returns available):
@@ -84,19 +116,28 @@ def build_dataset(closes, volumes=None):
                   mean return % over the last 5 days,
                   mean return % over the last 10 days,
                   mean return % over the last 20 days,
-                  yesterday's traded-volume change %]
+                  yesterday's traded-volume change %,
+                  yesterday's intraday range % ((high - low) / close),
+                  yesterday's traded-value (turnover) change %]
       target   = 1 if the close rises from day i to day i+1, else 0
     Returns (features, targets). Sample i is the prediction made at
-    the close of day i, using only returns and volume known by then --
-    no look-ahead: the target is the *next* day's move. When volumes
-    is None the volume feature is 0.0 (price-only mode, used by the
-    synthetic-series tests).
+    the close of day i, using only data known by then -- no
+    look-ahead: the target is the *next* day's move. When volumes is
+    None the volume feature is 0.0 (price-only mode, used by the
+    synthetic-series tests); highs/lows/values behave the same way
+    for their two features.
     """
     closes = [float(c) for c in closes]
     if len(closes) < MIN_CLOSES:
         raise ValueError(f"need at least {MIN_CLOSES} closes to build features")
     if volumes is not None and len(volumes) != len(closes):
         raise ValueError("volumes must align with closes")
+    if highs is not None and len(highs) != len(closes):
+        raise ValueError("highs must align with closes")
+    if lows is not None and len(lows) != len(closes):
+        raise ValueError("lows must align with closes")
+    if values is not None and len(values) != len(closes):
+        raise ValueError("values must align with closes")
     returns = [(closes[i] / closes[i - 1] - 1.0) * 100.0 for i in range(1, len(closes))]
     if volumes is None:
         volume_changes = [0.0] * len(returns)
@@ -107,6 +148,22 @@ def build_dataset(closes, volumes=None):
         volume_changes = [
             0.0 if volumes[i - 1] == 0 else (volumes[i] / volumes[i - 1] - 1.0) * 100.0
             for i in range(1, len(volumes))
+        ]
+    if highs is None or lows is None:
+        ranges = [0.0] * len(closes)
+    else:
+        ranges = [
+            (float(highs[i]) - float(lows[i])) / closes[i] * 100.0
+            for i in range(len(closes))
+        ]
+    if values is None:
+        turnover_changes = [0.0] * len(returns)
+    else:
+        # Same zero guard as volume: a zero-value previous day reads
+        # as no change.
+        turnover_changes = [
+            0.0 if values[i - 1] == 0 else (values[i] / values[i - 1] - 1.0) * 100.0
+            for i in range(1, len(values))
         ]
     features, targets = [], []
     for i in range(20, len(returns)):
@@ -119,6 +176,8 @@ def build_dataset(closes, volumes=None):
                 sum(returns[i - 10 : i]) / 10,
                 sum(returns[i - 20 : i]) / 20,
                 volume_changes[i - 1],
+                ranges[i],
+                turnover_changes[i - 1],
             ]
         )
         targets.append(1 if returns[i] > 0 else 0)
@@ -308,10 +367,13 @@ def walk_forward(features, targets, initial_train=40, step=10):
 
 def walk_forward_run(csv_path=CSV_PATH, initial_train=40, step=10):
     """Walk-forward evaluation on the CSV; returns a results dict."""
-    triples = load_closes_volumes(csv_path)
-    closes = [close for _, close, _ in triples]
-    volumes = [volume for _, _, volume in triples]
-    features, targets = build_dataset(closes, volumes)
+    rows = load_market_rows(csv_path)
+    closes = [close for _, close, _, _, _, _ in rows]
+    volumes = [volume for _, _, _, _, volume, _ in rows]
+    highs = [high for _, _, high, _, _, _ in rows]
+    lows = [low for _, _, _, low, _, _ in rows]
+    values = [value for _, _, _, _, _, value in rows]
+    features, targets = build_dataset(closes, volumes, highs, lows, values)
     results = walk_forward(features, targets, initial_train, step)
     results["n_days"] = len(closes)
     results["n_samples"] = len(targets)
@@ -322,10 +384,13 @@ def walk_forward_run(csv_path=CSV_PATH, initial_train=40, step=10):
 
 def run(csv_path=CSV_PATH, test_fraction=0.2):
     """Full model comparison run on the CSV; returns a results dict."""
-    triples = load_closes_volumes(csv_path)
-    closes = [close for _, close, _ in triples]
-    volumes = [volume for _, _, volume in triples]
-    features, targets = build_dataset(closes, volumes)
+    rows = load_market_rows(csv_path)
+    closes = [close for _, close, _, _, _, _ in rows]
+    volumes = [volume for _, _, _, _, volume, _ in rows]
+    highs = [high for _, _, high, _, _, _ in rows]
+    lows = [low for _, _, _, low, _, _ in rows]
+    values = [value for _, _, _, _, _, value in rows]
+    features, targets = build_dataset(closes, volumes, highs, lows, values)
     x_train, y_train, x_test, y_test = train_test_split_by_date(
         features, targets, test_fraction
     )
