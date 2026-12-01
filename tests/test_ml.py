@@ -10,6 +10,7 @@ from hfin_ml import (
     confusion_counts,
     load_closes,
     load_closes_volumes,
+    load_market_rows,
     logistic_accuracy,
     majority_predictions,
     persistence_predictions,
@@ -35,6 +36,14 @@ for _ in range(29):
 # Volumes rising 100 shares a day, aligned with STEADY_UP.
 RISING_VOLUMES = [1000 + 100 * j for j in range(30)]
 
+# Highs one rupee above and lows one rupee below the steady closes:
+# every day's intraday range is 2 rupees.
+STEADY_HIGHS = [c + 1 for c in STEADY_UP]
+STEADY_LOWS = [c - 1 for c in STEADY_UP]
+
+# Traded values rising 1,000 rupees a day, aligned with STEADY_UP.
+RISING_VALUES = [10000 + 1000 * j for j in range(30)]
+
 # Falls 1% a day for the first 25 closes, then rises 1% a day: the
 # first samples' targets are all down, so the first walk-forward
 # fold trains on a single class.
@@ -50,7 +59,7 @@ class TestBuildDataset(unittest.TestCase):
         features, targets = build_dataset(STEADY_UP)
         self.assertEqual(len(features), 9)
         self.assertEqual(targets, [1] * 9)
-        self.assertEqual(len(features[0]), 5)
+        self.assertEqual(len(features[0]), 7)
         # First sample (i=20): yesterday's return = 100/119,
         # 5/10/20-day means of the returns before it.
         self.assertAlmostEqual(features[0][0], 0.840336, places=4)
@@ -59,6 +68,10 @@ class TestBuildDataset(unittest.TestCase):
         self.assertAlmostEqual(features[0][3], 0.915787, places=4)
         # No volumes given: the volume feature is 0.0.
         self.assertEqual(features[0][4], 0.0)
+        # No highs/lows/values given: the range and turnover
+        # features are 0.0 too.
+        self.assertEqual(features[0][5], 0.0)
+        self.assertEqual(features[0][6], 0.0)
 
     def test_volume_feature(self):
         features, _ = build_dataset(STEADY_UP, RISING_VOLUMES)
@@ -75,6 +88,44 @@ class TestBuildDataset(unittest.TestCase):
         volumes[19] = 0
         features, _ = build_dataset(STEADY_UP, volumes)
         self.assertEqual(features[0][4], 0.0)
+
+    def test_range_feature(self):
+        # Highs 1 above and lows 1 below the close: range is
+        # 2 / close. First sample (i=20, close 120): 2/120.
+        features, _ = build_dataset(
+            STEADY_UP, RISING_VOLUMES, STEADY_HIGHS, STEADY_LOWS
+        )
+        self.assertAlmostEqual(features[0][5], 2 / 120 * 100, places=4)
+        # Later sample (i=25, close 125): 2/125.
+        self.assertAlmostEqual(features[5][5], 2 / 125 * 100, places=4)
+
+    def test_turnover_feature(self):
+        # First sample (i=20): value change from day 19 to day 20
+        # is 1000 / 29000.
+        features, _ = build_dataset(
+            STEADY_UP, RISING_VOLUMES, STEADY_HIGHS, STEADY_LOWS, RISING_VALUES
+        )
+        self.assertAlmostEqual(features[0][6], 3.448276, places=4)
+        # Later sample (i=25): 1000 / 34000.
+        self.assertAlmostEqual(features[5][6], 2.941176, places=4)
+
+    def test_zero_value_day_does_not_crash(self):
+        # Same zero guard as volume: a zero previous traded value
+        # reads as no turnover change, not a division by zero.
+        values = RISING_VALUES[:]
+        values[19] = 0
+        features, _ = build_dataset(
+            STEADY_UP, RISING_VOLUMES, STEADY_HIGHS, STEADY_LOWS, values
+        )
+        self.assertEqual(features[0][6], 0.0)
+
+    def test_new_inputs_must_align(self):
+        with self.assertRaises(ValueError):
+            build_dataset(STEADY_UP, highs=[100] * 10)
+        with self.assertRaises(ValueError):
+            build_dataset(STEADY_UP, lows=[100] * 10)
+        with self.assertRaises(ValueError):
+            build_dataset(STEADY_UP, values=[100] * 10)
 
     def test_alternating_targets(self):
         features, targets = build_dataset(ALTERNATING)
@@ -103,10 +154,33 @@ class TestBuildDataset(unittest.TestCase):
         self.assertEqual(new_targets[:-1], base_targets[:-1])
         self.assertNotEqual(new_targets[-1], base_targets[-1])
 
+    def test_no_lookahead_with_range_and_turnover(self):
+        # Same check with the new features filled in: changing the
+        # last sample day's high, low and value (day 28, the day
+        # the last sample's features are built from) must not touch
+        # earlier features -- they only use their own day's data.
+        base_features, base_targets = build_dataset(
+            STEADY_UP, RISING_VOLUMES, STEADY_HIGHS, STEADY_LOWS, RISING_VALUES
+        )
+        changed_highs = STEADY_HIGHS[:]
+        changed_highs[28] = 999
+        changed_lows = STEADY_LOWS[:]
+        changed_lows[28] = 1
+        changed_values = RISING_VALUES[:]
+        changed_values[28] = 999999
+        new_features, new_targets = build_dataset(
+            STEADY_UP, RISING_VOLUMES, changed_highs, changed_lows, changed_values
+        )
+        self.assertEqual(new_features[:-1], base_features[:-1])
+        self.assertEqual(new_targets, base_targets)
+        self.assertNotEqual(new_features[-1], base_features[-1])
+
     def test_feature_names(self):
-        self.assertEqual(len(FEATURE_NAMES), 5)
+        self.assertEqual(len(FEATURE_NAMES), 7)
         self.assertIn("mean_return_20d_pct", FEATURE_NAMES)
         self.assertIn("volume_change_pct", FEATURE_NAMES)
+        self.assertIn("intraday_range_pct", FEATURE_NAMES)
+        self.assertIn("turnover_change_pct", FEATURE_NAMES)
 
 
 class TestSplit(unittest.TestCase):
@@ -253,7 +327,7 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(results["n_samples"], 85)
         self.assertEqual(results["n_train"], 68)
         self.assertEqual(results["n_test"], 17)
-        self.assertEqual(results["n_features"], 5)
+        self.assertEqual(results["n_features"], 7)
         for key in ("logistic", "random_forest", "persistence", "majority"):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
@@ -310,6 +384,25 @@ class TestRealDataset(unittest.TestCase):
         # Volumes line up with the closes loader.
         pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
         self.assertEqual([(d, c) for d, c, _ in triples], pairs)
+
+    def test_load_market_rows(self):
+        rows = load_market_rows(REPO_ROOT / "hfin_stock_data.csv")
+        self.assertEqual(len(rows), 106)
+        dates = [d for d, _, _, _, _, _ in rows]
+        self.assertEqual(dates, sorted(dates))
+        # High is never below low; values are never negative.
+        self.assertTrue(all(high >= low for _, _, high, low, _, _ in rows))
+        self.assertTrue(all(value >= 0 for *_, value in rows))
+        # Spot-check the first and last rows against the CSV.
+        first = rows[0]
+        self.assertEqual(str(first[0]), "2026-03-15")
+        self.assertEqual(first[1:], (122.9, 122.9, 110.7, 140, 16688.0))
+        last = rows[-1]
+        self.assertEqual(str(last[0]), "2026-11-06")
+        self.assertEqual(last[1:], (514.9, 515.8, 510.0, 11348, 5812811.4))
+        # Closes line up with the closes loader.
+        pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
+        self.assertEqual([(d, c) for d, c, _, _, _, _ in rows], pairs)
 
 
 if __name__ == "__main__":
