@@ -35,7 +35,7 @@ HfIN_Analysis_Using_Python/
 ├── Stock Trading of Hotel Forest Inn Limited.csv  # Legacy raw file (see Data Freshness note)
 ├── hfin_analysis.py                               # Event study visualization & return analysis script
 ├── hfin_stats.py                                  # Return statistics (mean, volatility, t-test) — stdlib only
-├── hfin_ml.py                                   # Next-day direction models (logistic regression + random forest, Scikit-learn)
+├── hfin_ml.py                                   # Next-day direction models (logistic + balanced logistic + random forest, Scikit-learn)
 ├── hfin_sqlite.py                                 # SQLite mirror of the dataset + SQL queries — stdlib only
 ├── hfin_event_study.png                           # Exported 5-panel dashboard chart
 ├── scripts/
@@ -44,7 +44,7 @@ HfIN_Analysis_Using_Python/
 │   ├── test_updater.py                            # Comprehensive test suite (unittest)
 │   └── test_stats.py                              # Return-statistics unit tests
 │   └── test_sqlite.py                             # SQLite storage + query tests
-│   └── test_ml.py                                 # Next-day direction model tests (logistic + random forest)
+│   └── test_ml.py                                 # Next-day direction model tests (logistic + balanced logistic + random forest)
 ├── requirements.txt                               # Minimal Python dependencies
 ├── .gitignore                                     # Clean VCS exclusions
 └── README.md                                      # Documentation & usage guide
@@ -82,7 +82,7 @@ This builds `hfin.db` (gitignored) from `hfin_stock_data.csv` and prints trading
 
 ## 🤖 ML Baseline — Next-Day Direction
 
-Predict whether tomorrow's close is up or down, from price history and volume only. Features are yesterday's return, the 5-day, 10-day and 20-day mean returns (momentum at three horizons), yesterday's traded-volume change, yesterday's intraday range ((high − low) / close — a volatility proxy), and yesterday's traded-value (turnover) change. Two Scikit-learn models are compared — logistic regression and a 200-tree random forest — on a chronological train/test split (first 80% train, last 20% test — no shuffling, this is a time series).
+Predict whether tomorrow's close is up or down, from price history and volume only. Features are yesterday's return, the 5-day, 10-day and 20-day mean returns (momentum at three horizons), yesterday's traded-volume change, yesterday's intraday range ((high − low) / close — a volatility proxy), and yesterday's traded-value (turnover) change. Three Scikit-learn models are compared — logistic regression, the same logistic model with `class_weight="balanced"`, and a 200-tree random forest — on a chronological train/test split (first 80% train, last 20% test — no shuffling, this is a time series). The balanced variant is there to test whether the plain model's missed up days are a weighting problem: up days are rare here, so it is pushed to predict up sometimes, and its confusion counts (up days caught vs false up calls) are reported alongside its accuracy.
 
 ```bash
 pip install -r requirements.txt
@@ -94,11 +94,12 @@ Result on the current dataset (106 trading days, 85 samples — the 20-day momen
 | Model | Test accuracy |
 |---|---|
 | Logistic regression | 88.2% |
+| Balanced logistic (`class_weight="balanced"`) | 70.6% |
 | Random forest | 82.4% |
 | Persistence ("tomorrow moves like today") | 76.5% |
 | Majority (always predict down) | 88.2% |
 
-Honest reading: logistic regression only **ties** the always-down baseline, and the random forest jumped from 58.8% to 82.4% on this one split after the range and turnover features were added — but the test window is only 17 days, almost all down days (only 2 of 17 up), so a high score here mostly means "predicted down a lot", not skill. The walk-forward check below is the real test of whether the new features helped. One data quirk worth knowing: 2026-06-12 recorded zero traded shares, so its volume change is treated as no change rather than dividing by zero. See `hfin_ml.py` for the split, features, and baselines.
+Honest reading: logistic regression only **ties** the always-down baseline, and the random forest jumped from 58.8% to 82.4% on this one split after the range and turnover features were added — but the test window is only 17 days, almost all down days (only 2 of 17 up), so a high score here mostly means "predicted down a lot", not skill. The balanced logistic caught both up days — the plain model caught neither — but it also called 5 down days up, so its accuracy fell to 70.6%, below the always-down baseline: reweighting buys up-day recall at the cost of many false alarms. The walk-forward check below is the real test of whether the new features helped. One data quirk worth knowing: 2026-06-12 recorded zero traded shares, so its volume change is treated as no change rather than dividing by zero. See `hfin_ml.py` for the split, features, and baselines.
 
 ### Walk-forward evaluation
 
@@ -107,11 +108,12 @@ A single split can flatter or damn a model by luck of which weeks land in the te
 | Model | Pooled accuracy (45 predictions) |
 |---|---|
 | Logistic regression | 73.3% |
+| Balanced logistic (`class_weight="balanced"`) | 60.0% |
 | Random forest | 73.3% |
 | Persistence ("tomorrow moves like today") | 73.3% |
 | Majority (always predict down) | 77.8% |
 
-Per-fold logistic accuracy swung from 40% to 100% (folds: 60%, 90%, 40%, 90%, 100%) — one test window is not the story. The new range and turnover features did not change the walk-forward verdict: both models now sit at 73.3%, still below the always-down baseline, and the forest's single-split jump to 82.4% did not survive the five folds. Error analysis: the logistic model still missed **10 of the 10 up days** across the folds — it predicted down on every single one, so its 73.3% comes entirely from calling down days right. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price, volume, range and turnover history alone on this small sample. See `walk_forward()` and `confusion_counts()` in `hfin_ml.py`.
+Per-fold logistic accuracy swung from 40% to 100% (folds: 60%, 90%, 40%, 90%, 100%) — one test window is not the story. The new range and turnover features did not change the walk-forward verdict: both models now sit at 73.3%, still below the always-down baseline, and the forest's single-split jump to 82.4% did not survive the five folds. Error analysis: the logistic model still missed **10 of the 10 up days** across the folds — it predicted down on every single one, so its 73.3% comes entirely from calling down days right. The balanced variant caught 4 of the 10 up days (per-fold: 50%, 80%, 40%, 90%, 20%) but made 12 false up calls, so its pooled accuracy fell to 60.0% — reweighting alone does not fix the miss, it just trades missed up days for false alarms, which says the features do not separate up from down days. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price, volume, range and turnover history alone on this small sample. See `walk_forward()` and `confusion_counts()` in `hfin_ml.py`.
 
 ---
 
@@ -165,7 +167,7 @@ Tests cover:
 - Price range sanity checks (negative prices, inverted high/low)
 - Market-open / unfinalized state protection
 - SQLite storage and queries (`hfin_sqlite.py`)
-- Next-day direction models: logistic regression + random forest vs persistence and majority baselines (`hfin_ml.py`), with intraday-range and turnover features, plus walk-forward evaluation and missed-up-day error analysis
+- Next-day direction models: logistic regression + class-weighted ("balanced") logistic + random forest vs persistence and majority baselines (`hfin_ml.py`), with intraday-range and turnover features, plus walk-forward evaluation and missed-up-day error analysis
 - Network connection error handling
 - Dry-run non-mutation guarantee
 
@@ -194,7 +196,7 @@ python3 hfin_analysis.py
 - The updater (`scripts/update_hfin.py`) and the daily GitHub Actions sync are **not broken**: the updater's duplicate guard correctly sees Nov 6 already recorded and adds nothing, so the workflow has nothing to commit.
 - **Correction (Nov 29, 2026): NEPSE trades Mon–Fri, 11 AM–3 PM, since Apr 6, 2026** — not Sun–Thu as previously assumed. The Fri Nov 13 and Fri Nov 20 closes are real trading days; Nov 9–12 was the Tihar holiday and Nov 14–16 was Chhath, which is why those days are missing.
 - The missing Nov 13–27 closes (10 trading days, 514.9 → 463.10, −10.1%) have been **verified from two independent sources that agree exactly** (StockNepals and HamroShare; both match the CSV's Nov 6 anchor row), and the legacy `Stock Trading of Hotel Forest Inn Limited.csv` file agrees with them on close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. They are **not merged** into `hfin_stock_data.csv` yet — merging waits on the repo owner's approval of those two sources.
-- Next step: merge the verified Nov 13–27 backfill once approved, then re-run the stats and ML on 116 trading days; the `nepsepy` client remains a candidate live source to test for future daily prices. The Dec 1 step added intraday-range and turnover features to the direction models — they did not produce a signal on the walk-forward check (both models 73.3% vs always-down 77.8%).
+- Next step: merge the verified Nov 13–27 backfill once approved, then re-run the stats and ML on 116 trading days; the `nepsepy` client remains a candidate live source to test for future daily prices. The Dec 1 step added intraday-range and turnover features to the direction models — they did not produce a signal on the walk-forward check (both models 73.3% vs always-down 77.8%). The Dec 2 step tested a class-weighted ("balanced") logistic model to catch the missed up days — it caught 4 of 10 walk-forward up days but made 12 false up calls, pooled 60.0%: reweighting alone does not fix it.
 
 ---
 

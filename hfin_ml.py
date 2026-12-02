@@ -12,6 +12,17 @@ the training set):
   * logistic regression (Scikit-learn, scaled)
   * random forest (Scikit-learn, 200 trees)
 
+Up days are rare in this dataset (only 12% of the test split, 10
+of the 45 walk-forward test days), and the plain logistic model
+never predicts up at all -- it scores by calling every day down.
+So a third model is reported alongside, to test whether the miss
+is a weighting problem rather than a feature problem:
+  * balanced logistic regression -- the same logistic model with
+    class_weight="balanced", so up days count more in the loss and
+    the model is pushed to predict up sometimes. Its confusion
+    counts (up days caught vs false up calls) are the point, not
+    just its accuracy.
+
 Two baselines are reported alongside the models, because a model that
 cannot beat "tomorrow moves like today" has learned nothing:
   * persistence -- predict tomorrow's direction = today's direction
@@ -255,14 +266,42 @@ def _predict_with_fallback(make_model, x_train, y_train, x_test):
     return model.predict(x_test).tolist()
 
 
-def logistic_accuracy(x_train, y_train, x_test, y_test):
-    """Accuracy of a scaled logistic regression on the test set."""
-    predictions = _predict_with_fallback(
+def logistic_predictions(x_train, y_train, x_test):
+    """Predictions from a scaled logistic regression on the test set."""
+    return _predict_with_fallback(
         lambda: make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)),
         x_train,
         y_train,
         x_test,
     )
+
+
+def logistic_accuracy(x_train, y_train, x_test, y_test):
+    """Accuracy of a scaled logistic regression on the test set."""
+    predictions = logistic_predictions(x_train, y_train, x_test)
+    return accuracy(predictions, y_test)
+
+
+def balanced_logistic_predictions(x_train, y_train, x_test):
+    """Predictions from a scaled logistic regression with
+    class_weight="balanced": up days count more in the loss, so the
+    model is pushed to predict up sometimes instead of always
+    calling down. Falls back to the majority class when the
+    training slice holds only one class, same as the plain model."""
+    return _predict_with_fallback(
+        lambda: make_pipeline(
+            StandardScaler(),
+            LogisticRegression(max_iter=1000, class_weight="balanced"),
+        ),
+        x_train,
+        y_train,
+        x_test,
+    )
+
+
+def balanced_logistic_accuracy(x_train, y_train, x_test, y_test):
+    """Accuracy of the balanced logistic regression on the test set."""
+    predictions = balanced_logistic_predictions(x_train, y_train, x_test)
     return accuracy(predictions, y_test)
 
 
@@ -291,10 +330,11 @@ def walk_forward(features, targets, initial_train=40, step=10):
     test window decides the result the way one train/test split can.
 
     Returns a dict with per-fold results ("folds": each fold's train
-    / test sizes, the four accuracies, and the logistic model's
-    confusion counts) plus pooled accuracies over all fold test
-    predictions combined, the total up days in those test folds, and
-    how many of them the logistic model missed ("logistic_missed_up").
+    / test sizes, the five accuracies, and the plain and balanced
+    logistic models' confusion counts) plus pooled accuracies over
+    all fold test predictions combined, the total up days in those
+    test folds, and how many of them each logistic model missed
+    ("logistic_missed_up", "balanced_logistic_missed_up").
     """
     if len(features) != len(targets):
         raise ValueError("features and targets must be equal length")
@@ -305,7 +345,13 @@ def walk_forward(features, targets, initial_train=40, step=10):
     if initial_train >= len(targets):
         raise ValueError("initial_train must be smaller than the number of samples")
     folds = []
-    pooled = {"logistic": [], "random_forest": [], "persistence": [], "majority": []}
+    pooled = {
+        "logistic": [],
+        "balanced_logistic": [],
+        "random_forest": [],
+        "persistence": [],
+        "majority": [],
+    }
     pooled_targets = []
     start = initial_train
     fold_no = 1
@@ -314,13 +360,9 @@ def walk_forward(features, targets, initial_train=40, step=10):
         x_train, y_train = features[:start], targets[:start]
         x_test, y_test = features[start:end], targets[start:end]
         fold_predictions = {
-            "logistic": _predict_with_fallback(
-                lambda: make_pipeline(
-                    StandardScaler(), LogisticRegression(max_iter=1000)
-                ),
-                x_train,
-                y_train,
-                x_test,
+            "logistic": logistic_predictions(x_train, y_train, x_test),
+            "balanced_logistic": balanced_logistic_predictions(
+                x_train, y_train, x_test
             ),
             "random_forest": _predict_with_fallback(
                 lambda: RandomForestClassifier(n_estimators=200, random_state=42),
@@ -337,11 +379,17 @@ def walk_forward(features, targets, initial_train=40, step=10):
                 "n_train": len(y_train),
                 "n_test": len(y_test),
                 "logistic": accuracy(fold_predictions["logistic"], y_test),
+                "balanced_logistic": accuracy(
+                    fold_predictions["balanced_logistic"], y_test
+                ),
                 "random_forest": accuracy(fold_predictions["random_forest"], y_test),
                 "persistence": accuracy(fold_predictions["persistence"], y_test),
                 "majority": accuracy(fold_predictions["majority"], y_test),
                 "logistic_confusion": confusion_counts(
                     fold_predictions["logistic"], y_test
+                ),
+                "balanced_logistic_confusion": confusion_counts(
+                    fold_predictions["balanced_logistic"], y_test
                 ),
             }
         )
@@ -351,17 +399,23 @@ def walk_forward(features, targets, initial_train=40, step=10):
         start = end
         fold_no += 1
     pooled_confusion = confusion_counts(pooled["logistic"], pooled_targets)
+    pooled_balanced_confusion = confusion_counts(
+        pooled["balanced_logistic"], pooled_targets
+    )
     return {
         "folds": folds,
         "n_folds": len(folds),
         "n_test_total": len(pooled_targets),
         "n_up_total": sum(pooled_targets),
         "logistic": accuracy(pooled["logistic"], pooled_targets),
+        "balanced_logistic": accuracy(pooled["balanced_logistic"], pooled_targets),
         "random_forest": accuracy(pooled["random_forest"], pooled_targets),
         "persistence": accuracy(pooled["persistence"], pooled_targets),
         "majority": accuracy(pooled["majority"], pooled_targets),
         "logistic_missed_up": pooled_confusion["fn"],
         "logistic_confusion": pooled_confusion,
+        "balanced_logistic_missed_up": pooled_balanced_confusion["fn"],
+        "balanced_logistic_confusion": pooled_balanced_confusion,
     }
 
 
@@ -394,6 +448,8 @@ def run(csv_path=CSV_PATH, test_fraction=0.2):
     x_train, y_train, x_test, y_test = train_test_split_by_date(
         features, targets, test_fraction
     )
+    plain_predictions = logistic_predictions(x_train, y_train, x_test)
+    balanced_predictions = balanced_logistic_predictions(x_train, y_train, x_test)
     return {
         "n_days": len(closes),
         "n_samples": len(targets),
@@ -401,7 +457,10 @@ def run(csv_path=CSV_PATH, test_fraction=0.2):
         "n_test": len(y_test),
         "n_features": len(FEATURE_NAMES),
         "up_share_test": sum(y_test) / len(y_test),
-        "logistic": logistic_accuracy(x_train, y_train, x_test, y_test),
+        "logistic": accuracy(plain_predictions, y_test),
+        "logistic_confusion": confusion_counts(plain_predictions, y_test),
+        "balanced_logistic": accuracy(balanced_predictions, y_test),
+        "balanced_logistic_confusion": confusion_counts(balanced_predictions, y_test),
         "random_forest": random_forest_accuracy(x_train, y_train, x_test, y_test),
         "persistence": accuracy(persistence_predictions(x_test), y_test),
         "majority": accuracy(majority_predictions(y_train, len(y_test)), y_test),
@@ -422,6 +481,15 @@ def main():
         f"{results['up_share_test']:.0%})"
     )
     print(f"Logistic regression: {results['logistic']:.1%} accuracy")
+    print(
+        f"Balanced logistic:    {results['balanced_logistic']:.1%} accuracy "
+        f"(caught {results['balanced_logistic_confusion']['tp']} of "
+        f"{results['balanced_logistic_confusion']['tp'] + results['balanced_logistic_confusion']['fn']} "
+        f"up days, {results['balanced_logistic_confusion']['fp']} false up calls; "
+        f"plain logistic caught "
+        f"{results['logistic_confusion']['tp']} of "
+        f"{results['logistic_confusion']['tp'] + results['logistic_confusion']['fn']})"
+    )
     print(f"Random forest:       {results['random_forest']:.1%} accuracy")
     print(f"Persistence baseline: {results['persistence']:.1%} accuracy")
     print(f"Majority baseline:    {results['majority']:.1%} accuracy")
@@ -437,19 +505,23 @@ def main():
         print(
             f"Fold {fold['fold']}: train {fold['n_train']} / test "
             f"{fold['n_test']} — logistic {fold['logistic']:.1%}, "
+            f"balanced {fold['balanced_logistic']:.1%}, "
             f"forest {fold['random_forest']:.1%}, persistence "
             f"{fold['persistence']:.1%}, majority {fold['majority']:.1%}"
         )
     print(
         f"Pooled ({wf['n_test_total']} predictions): logistic "
-        f"{wf['logistic']:.1%}, forest {wf['random_forest']:.1%}, "
+        f"{wf['logistic']:.1%}, balanced {wf['balanced_logistic']:.1%}, "
+        f"forest {wf['random_forest']:.1%}, "
         f"persistence {wf['persistence']:.1%}, majority "
         f"{wf['majority']:.1%}"
     )
     print(
         f"Error analysis: logistic missed {wf['logistic_missed_up']} "
         f"of {wf['n_up_total']} up days across the folds "
-        f"(it predicted down on those days)"
+        f"(it predicted down on those days); balanced logistic missed "
+        f"{wf['balanced_logistic_missed_up']} of {wf['n_up_total']} "
+        f"but made {wf['balanced_logistic_confusion']['fp']} false up calls"
     )
 
 
