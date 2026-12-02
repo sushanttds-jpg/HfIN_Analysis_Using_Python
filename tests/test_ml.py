@@ -1,17 +1,21 @@
 """Tests for hfin_ml next-day direction models."""
 
+import random
 import unittest
 from pathlib import Path
 
 from hfin_ml import (
     FEATURE_NAMES,
     accuracy,
+    balanced_logistic_accuracy,
+    balanced_logistic_predictions,
     build_dataset,
     confusion_counts,
     load_closes,
     load_closes_volumes,
     load_market_rows,
     logistic_accuracy,
+    logistic_predictions,
     majority_predictions,
     persistence_predictions,
     random_forest_accuracy,
@@ -248,6 +252,54 @@ class TestModels(unittest.TestCase):
         )
 
 
+class TestBalancedLogistic(unittest.TestCase):
+    def test_balanced_catches_up_days_plain_misses(self):
+        # Imbalanced synthetic set: 12 up days with a weak signal
+        # (feature centred at +0.6) against 48 down days centred at
+        # 0. The plain model barely predicts up; reweighting the
+        # minority class must catch strictly more up days.
+        random.seed(7)
+        features, targets = [], []
+        for i in range(60):
+            if i % 5 == 0:
+                features.append([random.gauss(0.6, 1.0)] + [0.0] * 6)
+                targets.append(1)
+            else:
+                features.append([random.gauss(0.0, 1.0)] + [0.0] * 6)
+                targets.append(0)
+        plain = confusion_counts(
+            logistic_predictions(features, targets, features), targets
+        )
+        balanced = confusion_counts(
+            balanced_logistic_predictions(features, targets, features), targets
+        )
+        self.assertEqual(plain, {"tp": 2, "fn": 10, "fp": 1, "tn": 47})
+        self.assertEqual(balanced, {"tp": 8, "fn": 4, "fp": 16, "tn": 32})
+        self.assertGreater(balanced["tp"], plain["tp"])
+        self.assertLess(balanced["fn"], plain["fn"])
+
+    def test_balanced_single_class_train_falls_back(self):
+        # First 4 sample targets of DOWN_THEN_UP are all down, so
+        # the balanced model must fall back to predicting down,
+        # same as the plain model -- not crash inside sklearn.
+        features, targets = build_dataset(DOWN_THEN_UP)
+        predictions = balanced_logistic_predictions(
+            features[:4], targets[:4], features[4:7]
+        )
+        self.assertEqual(predictions, [0, 0, 0])
+
+    def test_balanced_accuracy_matches_plain_on_reversal(self):
+        # Alternating series: the signal is perfect, so reweighting
+        # changes nothing -- both models nail it.
+        features, targets = build_dataset(ALTERNATING)
+        x_train, y_train, x_test, y_test = train_test_split_by_date(
+            features, targets, 0.25
+        )
+        self.assertAlmostEqual(
+            balanced_logistic_accuracy(x_train, y_train, x_test, y_test), 1.0
+        )
+
+
 class TestConfusionCounts(unittest.TestCase):
     def test_counts(self):
         counts = confusion_counts([1, 0, 1, 1], [1, 1, 0, 1])
@@ -272,11 +324,19 @@ class TestWalkForward(unittest.TestCase):
         self.assertEqual([fold["n_test"] for fold in results["folds"]], [2, 2, 1])
         self.assertEqual(results["n_up_total"], 5)
         self.assertEqual(results["logistic_missed_up"], 0)
-        for key in ("logistic", "random_forest", "persistence", "majority"):
+        self.assertEqual(results["balanced_logistic_missed_up"], 0)
+        for key in (
+            "logistic",
+            "balanced_logistic",
+            "random_forest",
+            "persistence",
+            "majority",
+        ):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
         # Steady up: every model and baseline predicts up every time.
         self.assertEqual(results["logistic"], 1.0)
+        self.assertEqual(results["balanced_logistic"], 1.0)
         self.assertEqual(results["random_forest"], 1.0)
 
     def test_no_lookahead(self):
@@ -303,8 +363,15 @@ class TestWalkForward(unittest.TestCase):
         self.assertEqual(results["n_up_total"], 15)
         # Fold 0's test days are all up; the fallback predicts down.
         self.assertEqual(results["folds"][0]["logistic"], 0.0)
+        self.assertEqual(results["folds"][0]["balanced_logistic"], 0.0)
         self.assertEqual(results["folds"][0]["majority"], 0.0)
-        for key in ("logistic", "random_forest", "persistence", "majority"):
+        for key in (
+            "logistic",
+            "balanced_logistic",
+            "random_forest",
+            "persistence",
+            "majority",
+        ):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
 
@@ -328,9 +395,27 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(results["n_train"], 68)
         self.assertEqual(results["n_test"], 17)
         self.assertEqual(results["n_features"], 7)
-        for key in ("logistic", "random_forest", "persistence", "majority"):
+        for key in (
+            "logistic",
+            "balanced_logistic",
+            "random_forest",
+            "persistence",
+            "majority",
+        ):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
+        # Split: 2 up days in the 17-day test set. Plain logistic
+        # catches neither; balanced catches both, at the cost of
+        # 5 false up calls -- accuracy falls below the majority.
+        self.assertEqual(
+            results["logistic_confusion"], {"tp": 0, "fn": 2, "fp": 0, "tn": 15}
+        )
+        self.assertEqual(
+            results["balanced_logistic_confusion"],
+            {"tp": 2, "fn": 0, "fp": 5, "tn": 10},
+        )
+        self.assertAlmostEqual(results["logistic"], 15 / 17)
+        self.assertAlmostEqual(results["balanced_logistic"], 12 / 17)
 
     def test_walk_forward_real_csv(self):
         results = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
@@ -349,7 +434,27 @@ class TestRealDataset(unittest.TestCase):
         self.assertGreater(results["n_up_total"], 0)
         self.assertLess(results["n_up_total"], 45)
         self.assertLessEqual(results["logistic_missed_up"], results["n_up_total"])
-        for key in ("logistic", "random_forest", "persistence", "majority"):
+        # Balanced walk-forward: catches 4 of the 10 up days (plain
+        # catches none) but makes 12 false up calls, so pooled
+        # accuracy drops to 60% -- below always-down.
+        self.assertEqual(results["n_up_total"], 10)
+        self.assertEqual(results["balanced_logistic_missed_up"], 6)
+        self.assertEqual(
+            results["balanced_logistic_confusion"],
+            {"tp": 4, "fn": 6, "fp": 12, "tn": 23},
+        )
+        self.assertAlmostEqual(results["balanced_logistic"], 27 / 45)
+        self.assertEqual(
+            [fold["balanced_logistic"] for fold in results["folds"]],
+            [0.5, 0.8, 0.4, 0.9, 0.2],
+        )
+        for key in (
+            "logistic",
+            "balanced_logistic",
+            "random_forest",
+            "persistence",
+            "majority",
+        ):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
 
