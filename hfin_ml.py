@@ -36,7 +36,7 @@ out. The pooled accuracy across all folds, and how many of the up
 days the logistic model missed (error analysis), are the honest
 numbers. See the README for the reading of the results.
 
-With only 106 trading days this is a baseline, not a trading signal.
+With only 119 trading days this is a baseline, not a trading signal.
 See the README for the honest reading of the results.
 """
 

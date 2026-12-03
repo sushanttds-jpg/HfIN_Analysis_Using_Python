@@ -13,9 +13,9 @@ A data science analysis and reproducible tracking project for **Hotel Forest Inn
 | Balen Shah sworn in (RSP majority) | Mar 29, 2026 | 289.1 |
 | Peak price | Apr 21, 2026 | 1,386.0 |
 | Consolidated post-correction | Oct 6, 2026 | 550.5 |
-| Latest close in dataset | Nov 6, 2026 | 514.9 |
+| Latest close in dataset | Dec 2, 2026 | 460.0 |
 | **Total peak gain** | | **+1,140%** |
-| Current correction from peak | | -62.9% |
+| Current correction from peak | | -66.8% |
 
 *The swearing-in was Fri Mar 27, 2026, a NEPSE non-trading day — NPR 289.1 is the close of the first trading session after it (Sun Mar 29).*
 
@@ -89,31 +89,31 @@ pip install -r requirements.txt
 python3 hfin_ml.py
 ```
 
-Result on the current dataset (106 trading days, 85 samples — the 20-day momentum feature needs 20 prior returns; test window Jun 25 – Jul 17, 2026):
+Result on the current dataset (119 trading days, 98 samples — the 20-day momentum feature needs 20 prior returns; test window Oct 27 – Dec 2, 2026):
 
 | Model | Test accuracy |
 |---|---|
-| Logistic regression | 88.2% |
-| Balanced logistic (`class_weight="balanced"`) | 70.6% |
-| Random forest | 82.4% |
-| Persistence ("tomorrow moves like today") | 76.5% |
-| Majority (always predict down) | 88.2% |
+| Logistic regression | 85.0% |
+| Balanced logistic (`class_weight="balanced"`) | 50.0% |
+| Random forest | 80.0% |
+| Persistence ("tomorrow moves like today") | 85.0% |
+| Majority (always predict down) | 85.0% |
 
-Honest reading: logistic regression only **ties** the always-down baseline, and the random forest jumped from 58.8% to 82.4% on this one split after the range and turnover features were added — but the test window is only 17 days, almost all down days (only 2 of 17 up), so a high score here mostly means "predicted down a lot", not skill. The balanced logistic caught both up days — the plain model caught neither — but it also called 5 down days up, so its accuracy fell to 70.6%, below the always-down baseline: reweighting buys up-day recall at the cost of many false alarms. The walk-forward check below is the real test of whether the new features helped. One data quirk worth knowing: 2026-06-12 recorded zero traded shares, so its volume change is treated as no change rather than dividing by zero. See `hfin_ml.py` for the split, features, and baselines.
+Honest reading: logistic regression only **ties** the always-down baseline again (85.0% each) — but the test window is only 20 days, almost all down days (only 3 of 20 up: Oct 28, Dec 1 and Dec 2), so a high score here mostly means "predicted down a lot", not skill. The plain model caught none of the 3 up days. The balanced logistic caught 1 of the 3 — but it also called 8 down days up, so its accuracy fell to 50.0%, far below the always-down baseline: reweighting buys a little up-day recall at the cost of many false alarms. The walk-forward check below is the real test of whether the new features helped. One data quirk worth knowing: 2026-06-12 recorded zero traded shares, so its volume change is treated as no change rather than dividing by zero. See `hfin_ml.py` for the split, features, and baselines.
 
 ### Walk-forward evaluation
 
-A single split can flatter or damn a model by luck of which weeks land in the test set, so the same comparison is also run as an expanding-window walk-forward: train on the first 40 samples, predict the next 10, grow the training set by 10, repeat — 5 folds, 45 out-of-sample predictions in total.
+A single split can flatter or damn a model by luck of which weeks land in the test set, so the same comparison is also run as an expanding-window walk-forward: train on the first 40 samples, predict the next 10, grow the training set by 10, repeat — 6 folds, 58 out-of-sample predictions in total.
 
-| Model | Pooled accuracy (45 predictions) |
+| Model | Pooled accuracy (58 predictions) |
 |---|---|
-| Logistic regression | 73.3% |
-| Balanced logistic (`class_weight="balanced"`) | 60.0% |
-| Random forest | 73.3% |
-| Persistence ("tomorrow moves like today") | 73.3% |
-| Majority (always predict down) | 77.8% |
+| Logistic regression | 75.9% |
+| Balanced logistic (`class_weight="balanced"`) | 60.3% |
+| Random forest | 74.1% |
+| Persistence ("tomorrow moves like today") | 77.6% |
+| Majority (always predict down) | 79.3% |
 
-Per-fold logistic accuracy swung from 40% to 100% (folds: 60%, 90%, 40%, 90%, 100%) — one test window is not the story. The new range and turnover features did not change the walk-forward verdict: both models now sit at 73.3%, still below the always-down baseline, and the forest's single-split jump to 82.4% did not survive the five folds. Error analysis: the logistic model still missed **10 of the 10 up days** across the folds — it predicted down on every single one, so its 73.3% comes entirely from calling down days right. The balanced variant caught 4 of the 10 up days (per-fold: 50%, 80%, 40%, 90%, 20%) but made 12 false up calls, so its pooled accuracy fell to 60.0% — reweighting alone does not fix the miss, it just trades missed up days for false alarms, which says the features do not separate up from down days. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price, volume, range and turnover history alone on this small sample. See `walk_forward()` and `confusion_counts()` in `hfin_ml.py`.
+Per-fold logistic accuracy swung from 40% to 100% (folds: 60%, 90%, 40%, 90%, 100%, 75%) — one test window is not the story. The new range and turnover features did not change the walk-forward verdict: logistic sits at 75.9%, still below the always-down baseline, and the forest's single-split score of 80.0% did not survive the six folds (74.1%). Error analysis: the logistic model still missed **12 of the 12 up days** across the folds — it predicted down on every single one, including the two fresh Dec 1–2 up days in fold 6 (Nov 23 – Dec 2). The balanced variant caught 4 of the 12 up days (per-fold: 50%, 80%, 40%, 90%, 30%, 75%) but made 15 false up calls, so its pooled accuracy stayed at 60.3% — reweighting alone does not fix the miss, it just trades missed up days for false alarms, which says the features do not separate up from down days. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price, volume, range and turnover history alone on this small sample. See `walk_forward()` and `confusion_counts()` in `hfin_ml.py`.
 
 ---
 
@@ -190,13 +190,13 @@ python3 hfin_analysis.py
 - **Automated Feed:** [YONEPSE Public JSON Data Feed](https://shubhamnpk.github.io/yonepse) ([docs](https://shubhamnpk.github.io/yonepse/pages/docs.html)).
   > *Disclaimer: The YONEPSE data feed is a community-maintained third-party scraper feed and is not an official service of NEPSE. The updater cross-checks finalization status and market closure before recording data.*
 
-### ⚠️ Data Freshness (as of Nov 30, 2026)
+### ⚠️ Data Freshness (as of Dec 3, 2026)
 
-- The YONEPSE feed **froze on Nov 6, 2026 (last update 14:59 NPT)** — every symbol, not just HFIN. The latest close in `hfin_stock_data.csv` is therefore Nov 6 (NPR 514.9).
+- The YONEPSE feed **froze on Nov 6, 2026 (last update 14:59 NPT)** — every symbol, not just HFIN. No live feed has replaced it yet, so the dataset below Nov 6 comes from a verified backfill, not the updater.
 - The updater (`scripts/update_hfin.py`) and the daily GitHub Actions sync are **not broken**: the updater's duplicate guard correctly sees Nov 6 already recorded and adds nothing, so the workflow has nothing to commit.
 - **Correction (Nov 29, 2026): NEPSE trades Mon–Fri, 11 AM–3 PM, since Apr 6, 2026** — not Sun–Thu as previously assumed. The Fri Nov 13 and Fri Nov 20 closes are real trading days; Nov 9–12 was the Tihar holiday and Nov 14–16 was Chhath, which is why those days are missing.
-- The missing Nov 13–27 closes (10 trading days, 514.9 → 463.10, −10.1%) have been **verified from two independent sources that agree exactly** (StockNepals and HamroShare; both match the CSV's Nov 6 anchor row), and the legacy `Stock Trading of Hotel Forest Inn Limited.csv` file agrees with them on close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. They are **not merged** into `hfin_stock_data.csv` yet — merging waits on the repo owner's approval of those two sources.
-- Next step: merge the verified Nov 13–27 backfill once approved, then re-run the stats and ML on 116 trading days; the `nepsepy` client remains a candidate live source to test for future daily prices. The Dec 1 step added intraday-range and turnover features to the direction models — they did not produce a signal on the walk-forward check (both models 73.3% vs always-down 77.8%). The Dec 2 step tested a class-weighted ("balanced") logistic model to catch the missed up days — it caught 4 of 10 walk-forward up days but made 12 false up calls, pooled 60.0%: reweighting alone does not fix it.
+- The missing Nov 13 – Dec 2 closes (13 trading days, 514.9 → 460.00, −10.7%) were **verified from two independent sources that agree exactly** (StockNepals and HamroShare; both match the CSV's Nov 6 anchor row), and the legacy `Stock Trading of Hotel Forest Inn Limited.csv` file agrees with them on close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. They were **merged into `hfin_stock_data.csv` on Dec 3, 2026** with the repo owner's approval (106 → 119 trading days). Nov 30's total-trades count was never published, so that cell is blank — not zero, just unpublished. Dec 1 (+0.95%) and Dec 2 (+0.35%) were the first back-to-back up days since the freeze. Merged stats: mean +1.28%/day, volatility 5.62%, t = 2.47, p = 0.0133 — still significant.
+- Next step: the `nepsepy` client remains a candidate live source to test for future daily prices. The Dec 3 step re-ran the stats and ML on 119 trading days — the plain model still missed all 12 walk-forward up days (75.9% vs always-down 79.3%), and the balanced variant still only caught 4 of 12 with 15 false up calls (60.3%): the two fresh up days did not create a signal.
 
 ---
 
@@ -204,7 +204,7 @@ python3 hfin_analysis.py
 
 1. **Pre-Event Speculation:** The stock price surged 2.3× *before* the government was formally sworn in—the market priced political anticipation rather than earnings fundamentals.
 2. **Distribution Signal at Peak:** April 20 recorded the highest single-day volume (292,797 shares) right at the price peak, matching a classic institutional distribution pattern into retail momentum buying.
-3. **Thin-Float Behavior:** Normal daily trading volume was 10,000–40,000 shares; daily return volatility is 5.90% (full-sample standard deviation over 105 trading days), confirming thin-float manipulation susceptibility.
+3. **Thin-Float Behavior:** Normal daily trading volume was 10,000–40,000 shares; daily return volatility is 5.62% (full-sample standard deviation over 118 daily returns), confirming thin-float manipulation susceptibility.
 4. **Sentiment Driven:** Movement was driven by sentiment surrounding Nepal's first majority government since 1999 rather than changes in hotel revenue or tourism fundamentals.
 
 ---
