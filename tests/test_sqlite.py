@@ -89,13 +89,13 @@ class TestRealDataset(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "hfin.db"
             stored = load_csv_to_db(REPO_ROOT / "hfin_stock_data.csv", db_path)
-            self.assertEqual(stored, 106)
+            self.assertEqual(stored, 119)
             stats = summary(db_path)
             self.assertEqual(stats["first_date"], "2026-03-15")
-            self.assertEqual(stats["last_date"], "2026-11-06")
+            self.assertEqual(stats["last_date"], "2026-12-02")
             self.assertEqual(stats["peak_close"], 1386.0)
             self.assertEqual(stats["peak_date"], "2026-04-21")
-            self.assertEqual(stats["latest_close"], 514.9)
+            self.assertEqual(stats["latest_close"], 460.0)
 
 
 if __name__ == "__main__":
