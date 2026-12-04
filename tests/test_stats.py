@@ -2,7 +2,7 @@
 
 import unittest
 
-from hfin_stats import daily_returns, return_stats
+from hfin_stats import daily_returns, max_drawdown, return_stats
 
 
 class TestDailyReturns(unittest.TestCase):
@@ -39,6 +39,25 @@ class TestReturnStats(unittest.TestCase):
         self.assertEqual(stats["mean"], 0.0)
         self.assertEqual(stats["volatility"], 0.0)
         self.assertEqual(stats["t_stat"], 0.0)
+
+
+class TestMaxDrawdown(unittest.TestCase):
+    def test_known_drawdown(self):
+        # Peak 120, trough 90: (120 - 90) / 120 = 25%.
+        self.assertAlmostEqual(max_drawdown([100, 120, 90, 110]), 25.0)
+
+    def test_no_decline_is_zero(self):
+        self.assertEqual(max_drawdown([100, 110, 120]), 0.0)
+
+    def test_needs_two_closes(self):
+        with self.assertRaises(ValueError):
+            max_drawdown([100])
+
+    def test_return_stats_includes_drawdown(self):
+        # Same series as TestReturnStats.test_known_values: peak 110,
+        # lowest after it 98.01, so (110 - 98.01) / 110 = 10.9%.
+        stats = return_stats([100, 110, 99, 108.9, 98.01])
+        self.assertAlmostEqual(stats["max_drawdown_pct"], 10.9, places=6)
 
 
 if __name__ == "__main__":
