@@ -118,6 +118,39 @@ def monthly_avg_close(db_path):
         return conn.execute(MONTHLY_AVG_SQL).fetchall()
 
 
+STREAK_SQL = "SELECT business_date, close FROM hfin_prices ORDER BY business_date"
+
+
+def longest_down_streak(db_path):
+    """Longest run of consecutive down closes.
+
+    A down day is a trading day whose close is below the previous
+    trading day's close. Returns {"days": n, "start_date": first down
+    close of the run, "end_date": last down close of the run}, or
+    {"days": 0, "start_date": None, "end_date": None} when no day
+    closed down.
+    """
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(STREAK_SQL).fetchall()
+    best = {"days": 0, "start_date": None, "end_date": None}
+    run_start = None
+    run_days = 0
+    for i in range(1, len(rows)):
+        if rows[i][1] < rows[i - 1][1]:
+            if run_days == 0:
+                run_start = rows[i][0]
+            run_days += 1
+            if run_days > best["days"]:
+                best = {
+                    "days": run_days,
+                    "start_date": run_start,
+                    "end_date": rows[i][0],
+                }
+        else:
+            run_days = 0
+    return best
+
+
 def main():
     """Build the database from the CSV and optionally print a summary."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -144,6 +177,12 @@ def main():
         )
         print(f"Peak: NPR {stats['peak_close']} on {stats['peak_date']}")
         print(f"Latest: NPR {stats['latest_close']} on {stats['latest_date']}")
+        streak = longest_down_streak(args.db)
+        if streak["days"]:
+            print(
+                f"Longest down run: {streak['days']} days, "
+                f"{streak['start_date']} to {streak['end_date']}"
+            )
         for month, avg in monthly_avg_close(args.db):
             print(f"  {month}: avg close NPR {avg}")
 
