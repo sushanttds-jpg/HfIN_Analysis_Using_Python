@@ -76,7 +76,7 @@ The dataset can be mirrored into SQLite for SQL queries — no pandas needed:
 python3 hfin_sqlite.py --summary
 ```
 
-This builds `hfin.db` (gitignored) from `hfin_stock_data.csv` and prints trading days, date range, peak and latest close, plus average close per month. `hfin_sqlite.py` is standard library only (`sqlite3` + `csv`); the CSV stays the source of truth and the database is rebuilt from it at any time.
+This builds `hfin.db` (gitignored) from `hfin_stock_data.csv` and prints trading days, date range, peak and latest close, plus average close per month. `hfin_sqlite.py` is standard library only (`sqlite3` + `csv`); the CSV stays the source of truth and the database is rebuilt from it at any time. The mirror can also answer how long the worst losing run was: `longest_down_streak()` finds 16 straight down closes, Oct 29 – Nov 30, 2026 — the post-freeze slide from 514.9 toward the 454.1 trough.
 
 ---
 
