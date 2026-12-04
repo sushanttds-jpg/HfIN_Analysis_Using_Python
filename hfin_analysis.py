@@ -27,7 +27,8 @@ df['CumReturn']   = (df['Close'] / df['Close'].iloc[0] - 1) * 100
 returns = df['DailyReturn'].dropna()
 stats = return_stats(df['Close'].tolist())
 print(f"Mean daily return: {stats['mean']:.2f}% | Volatility: {stats['volatility']:.2f}% | "
-      f"t-stat vs 0: {stats['t_stat']:.2f} (p = {stats['p_value']:.4f}, n = {stats['n']})")
+      f"t-stat vs 0: {stats['t_stat']:.2f} (p = {stats['p_value']:.4f}, n = {stats['n']}) | "
+      f"Max drawdown: {stats['max_drawdown_pct']:.2f}%")
 
 events = {
     '2026-03-27': ('Balen Shah\nSworn In', 'green'),
@@ -165,6 +166,7 @@ rows = [
     ['Peak Price',      f"NPR {peak_price:.2f}"],
     ['Total Max Return',f"+{df['CumReturn'].max():.1f}%"],
     ['Correction',      f"{((price_now/peak_price)-1)*100:.1f}% from peak"],
+    ['Max Drawdown',    f"-{stats['max_drawdown_pct']:.1f}%"],
     ['Avg Daily Return',f"{returns.mean():.2f}%"],
     ['Daily Volatility',f"{returns.std():.2f}%"],
     ['Peak Volume',     f"{df['Volume'].max():,.0f} shares"],
