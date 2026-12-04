@@ -1,0 +1,62 @@
+# HFIN data notes — provenance, gaps, and quirks
+
+The source of truth is `hfin_stock_data.csv` (newest first). Everything
+in this note is about how rows got there, and what is still missing.
+
+## The feed freeze (Nov 6, 2026)
+
+The YONEPSE community feed froze on Nov 6, 2026 (last update 14:59
+NPT) — every symbol, not just HFIN. The updater
+(`scripts/update_hfin.py`) and the daily GitHub Actions sync are not
+broken: the updater's duplicate guard correctly sees Nov 6 already
+recorded and adds nothing, so the workflow has nothing to commit.
+No live feed has replaced YONEPSE yet.
+
+## The backfill (Nov 13 – Dec 2, 2026)
+
+The 13 missing closes were recovered from two independent sources
+that agree exactly on every close: StockNepals
+(`stocknepals.com/stock-details/HFIN`) and HamroShare
+(`hamroshare.com.np/company/HFIN`). Both match the CSV's Nov 6
+anchor row (514.9), and the legacy raw file agrees on
+close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. Merged into
+`hfin_stock_data.csv` on Dec 3, 2026 with the repo owner's approval:
+106 → 119 trading days, latest close Dec 2, 2026 (460.00).
+
+- Dec 1 (+0.95%) and Dec 2 (+0.35%) were the first back-to-back up
+  days since the freeze, after 16 straight down closes (Oct 29 –
+  Nov 30).
+- Nov 30's total-trades count was never published, so that cell is
+  blank — not zero, just unpublished.
+- Merged stats: mean +1.28%/day, volatility 5.62%, t = 2.47,
+  p = 0.0133 (still significant); max drawdown 67.2% (Apr 21 peak
+  1,386 → Nov 30 trough 454.1).
+
+## Known gaps and quirks
+
+- **Aug–Sep 2026: no rows.** The core CSV jumps from the summer to
+  October. Cause unknown — genuine closure vs collection gap, still
+  open.
+- **Nov 23, 2026 in the legacy file.** The legacy raw file
+  (`Stock Trading of Hotel Forest Inn Limited.csv`) wrongly marked
+  Nov 23 as MARKET CLOSED (a Monday labelled WEEKEND). Nov 23 was a
+  trading day (close 479); corrected Dec 3 to the verified values.
+  The legacy file's turnover figures differ slightly from the
+  backfill on Nov 17/19/20/24 — no analysis code reads turnover
+  from the legacy file, so this is noted, not fixed.
+- **Jun 12, 2026: zero traded shares.** The volume-change feature
+  treats it as "no change" rather than dividing by zero (see
+  `hfin_ml.py`).
+- **Trading week: Mon–Fri, 11 AM–3 PM, since Apr 6, 2026** — not
+  Sun–Thu. Nov 9–12 was the Tihar holiday and Nov 14–16 was
+  Chhath, which is why those days are missing.
+
+## What would unblock live data again
+
+- The `nepsepy` client (`pip install nepsepy`) is the candidate live
+  source to test — it needs a numeric security id, not the symbol
+  (see `security_price_history` / `stock_trading_history`). It has
+  not been proven live yet; the test runs on a machine with direct
+  internet access to nepalstock.com.np.
+- Until then, each new close is a manual verified backfill row, not
+  an updater run.
