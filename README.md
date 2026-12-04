@@ -115,6 +115,22 @@ A single split can flatter or damn a model by luck of which weeks land in the te
 
 Per-fold logistic accuracy swung from 40% to 100% (folds: 60%, 90%, 40%, 90%, 100%, 75%) — one test window is not the story. The new range and turnover features did not change the walk-forward verdict: logistic sits at 75.9%, still below the always-down baseline, and the forest's single-split score of 80.0% did not survive the six folds (74.1%). Error analysis: the logistic model still missed **12 of the 12 up days** across the folds — it predicted down on every single one, including the two fresh Dec 1–2 up days in fold 6 (Nov 23 – Dec 2). The balanced variant caught 4 of the 12 up days (per-fold: 50%, 80%, 40%, 90%, 30%, 75%) but made 15 false up calls, so its pooled accuracy stayed at 60.3% — reweighting alone does not fix the miss, it just trades missed up days for false alarms, which says the features do not separate up from down days. There is still **no real signal yet** — daily HFIN moves look close to unpredictable from price, volume, range and turnover history alone on this small sample. See `walk_forward()` and `confusion_counts()` in `hfin_ml.py`.
 
+### Threshold sweep — is there a cut-off that catches up days?
+
+The balanced model outputs a probability of an up day, not just a 0/1 call, so the cut-off can move: predict up when P(up) >= t. On the same 20-day test set:
+
+| Cut-off | Accuracy | Up days caught | False up calls |
+|---|---|---|---|
+| 0.2 | 15.0% | 3 of 3 | 17 |
+| 0.3 | 15.0% | 3 of 3 | 17 |
+| 0.4 | 20.0% | 3 of 3 | 16 |
+| 0.5 | 50.0% | 1 of 3 | 8 |
+| 0.6 | 85.0% | 0 of 3 | 0 |
+| 0.7 | 85.0% | 0 of 3 | 0 |
+| 0.8 | 85.0% | 0 of 3 | 0 |
+
+There is no cut-off that beats always-down (85.0%) while catching an up day: below 0.5 the model calls almost every day up, at 0.6 and above it never calls up at all. The probabilities do not separate up from down days — the trade-off curve is the evidence. See `threshold_sweep()` and `balanced_logistic_probabilities()` in `hfin_ml.py`.
+
 ---
 
 ## 🔄 Automated Daily Price Updater
