@@ -9,6 +9,7 @@ from hfin_ml import (
     accuracy,
     balanced_logistic_accuracy,
     balanced_logistic_predictions,
+    balanced_logistic_probabilities,
     build_dataset,
     confusion_counts,
     load_closes,
@@ -20,6 +21,7 @@ from hfin_ml import (
     persistence_predictions,
     random_forest_accuracy,
     run,
+    threshold_sweep,
     train_test_split_by_date,
     walk_forward,
     walk_forward_run,
@@ -300,6 +302,53 @@ class TestBalancedLogistic(unittest.TestCase):
         )
 
 
+class TestThresholdSweep(unittest.TestCase):
+    def test_sweep_tradeoff(self):
+        # Five days, two of them up. Lowering the cut-off catches
+        # more up days and calls more false alarms -- the curve
+        # must show that trade-off, not a free lunch.
+        probs = [0.05, 0.25, 0.45, 0.65, 0.85]
+        targets = [0, 0, 1, 1, 0]
+        rows = threshold_sweep(probs, targets, thresholds=(0.3, 0.5, 0.9))
+        self.assertEqual([r["threshold"] for r in rows], [0.3, 0.5, 0.9])
+        self.assertEqual(rows[0]["confusion"], {"tp": 2, "fn": 0, "fp": 1, "tn": 2})
+        self.assertAlmostEqual(rows[0]["accuracy"], 0.8)
+        self.assertAlmostEqual(rows[0]["recall"], 1.0)
+        self.assertAlmostEqual(rows[0]["precision"], 2 / 3)
+        self.assertEqual(rows[1]["confusion"], {"tp": 1, "fn": 1, "fp": 1, "tn": 2})
+        self.assertAlmostEqual(rows[1]["accuracy"], 0.6)
+        self.assertAlmostEqual(rows[1]["recall"], 0.5)
+        self.assertAlmostEqual(rows[1]["precision"], 0.5)
+        self.assertEqual(rows[2]["confusion"], {"tp": 0, "fn": 2, "fp": 0, "tn": 3})
+        self.assertAlmostEqual(rows[2]["recall"], 0.0)
+        self.assertAlmostEqual(rows[2]["precision"], 0.0)
+
+    def test_sweep_no_up_days_does_not_crash(self):
+        # No up day in the test set: recall is 0.0 by definition,
+        # not a division-by-zero crash.
+        rows = threshold_sweep([0.1, 0.9], [0, 0], thresholds=(0.5,))
+        self.assertEqual(rows[0]["confusion"], {"tp": 0, "fn": 0, "fp": 1, "tn": 1})
+        self.assertAlmostEqual(rows[0]["recall"], 0.0)
+        self.assertAlmostEqual(rows[0]["precision"], 0.0)
+
+    def test_sweep_needs_aligned_inputs(self):
+        with self.assertRaises(ValueError):
+            threshold_sweep([0.5, 0.5], [1])
+
+    def test_probabilities_in_unit_interval(self):
+        # Balanced probabilities must be real probabilities, and a
+        # single-class training slice must fall back to the majority
+        # class's probability instead of crashing in sklearn.
+        features, targets = build_dataset(DOWN_THEN_UP)
+        probs = balanced_logistic_probabilities(features[:7], targets[:7], features[7:])
+        self.assertEqual(len(probs), len(features) - 7)
+        self.assertTrue(all(0.0 <= p <= 1.0 for p in probs))
+        fallback = balanced_logistic_probabilities(
+            features[:4], targets[:4], features[4:7]
+        )
+        self.assertEqual(fallback, [0.0, 0.0, 0.0])
+
+
 class TestConfusionCounts(unittest.TestCase):
     def test_counts(self):
         counts = confusion_counts([1, 0, 1, 1], [1, 1, 0, 1])
@@ -417,6 +466,27 @@ class TestRealDataset(unittest.TestCase):
         )
         self.assertAlmostEqual(results["logistic"], 17 / 20)
         self.assertAlmostEqual(results["balanced_logistic"], 10 / 20)
+        # Threshold sweep on the balanced model's test-set
+        # probabilities: no cut-off beats always-down while catching
+        # up days. At 0.2-0.4 it catches all 3 but calls almost every
+        # day up (16-17 false alarms); at 0.6+ it catches none.
+        sweep = {row["threshold"]: row for row in results["threshold_sweep"]}
+        self.assertEqual(
+            [row["threshold"] for row in results["threshold_sweep"]],
+            [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
+        )
+        self.assertAlmostEqual(sweep[0.2]["accuracy"], 0.15)
+        self.assertAlmostEqual(sweep[0.2]["recall"], 1.0)
+        self.assertEqual(sweep[0.2]["confusion"], {"tp": 3, "fn": 0, "fp": 17, "tn": 0})
+        self.assertAlmostEqual(sweep[0.4]["accuracy"], 0.2)
+        self.assertAlmostEqual(sweep[0.4]["recall"], 1.0)
+        self.assertEqual(sweep[0.4]["confusion"], {"tp": 3, "fn": 0, "fp": 16, "tn": 1})
+        self.assertAlmostEqual(sweep[0.5]["accuracy"], 0.5)
+        self.assertAlmostEqual(sweep[0.5]["recall"], 1 / 3)
+        self.assertEqual(sweep[0.5]["confusion"], {"tp": 1, "fn": 2, "fp": 8, "tn": 9})
+        self.assertAlmostEqual(sweep[0.6]["accuracy"], 0.85)
+        self.assertAlmostEqual(sweep[0.6]["recall"], 0.0)
+        self.assertEqual(sweep[0.6]["confusion"], {"tp": 0, "fn": 3, "fp": 0, "tn": 17})
 
     def test_walk_forward_real_csv(self):
         results = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")

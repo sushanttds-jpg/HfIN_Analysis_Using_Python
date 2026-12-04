@@ -12,8 +12,8 @@ the training set):
   * logistic regression (Scikit-learn, scaled)
   * random forest (Scikit-learn, 200 trees)
 
-Up days are rare in this dataset (only 12% of the test split, 10
-of the 45 walk-forward test days), and the plain logistic model
+Up days are rare in this dataset (only 15% of the test split, 12
+of the 58 walk-forward test days), and the plain logistic model
 never predicts up at all -- it scores by calling every day down.
 So a third model is reported alongside, to test whether the miss
 is a weighting problem rather than a feature problem:
@@ -305,6 +305,58 @@ def balanced_logistic_accuracy(x_train, y_train, x_test, y_test):
     return accuracy(predictions, y_test)
 
 
+def balanced_logistic_probabilities(x_train, y_train, x_test):
+    """P(up) from the balanced logistic model on the test set.
+
+    Same model as balanced_logistic_predictions, but returns the
+    predicted probability of an up day instead of a 0/1 call, so a
+    threshold sweep can ask what each cut-off costs. Falls back to
+    the majority class's probability (1.0 when the training slice
+    is all up days, else 0.0) when the slice holds a single class.
+    """
+    if len(set(y_train)) < 2:
+        majority = 1 if sum(y_train) * 2 >= len(y_train) else 0
+        return [float(majority)] * len(x_test)
+    model = make_pipeline(
+        StandardScaler(),
+        LogisticRegression(max_iter=1000, class_weight="balanced"),
+    )
+    model.fit(x_train, y_train)
+    return model.predict_proba(x_test)[:, 1].tolist()
+
+
+def threshold_sweep(
+    probabilities, y_test, thresholds=(0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
+):
+    """Accuracy / recall trade-off of the balanced model at several
+    up-probability thresholds. At threshold t, predict up when
+    P(up) >= t. Returns one dict per threshold: threshold, accuracy,
+    recall (share of real up days caught; 0.0 when the test set has
+    no up day), precision (share of up calls that were right; 0.0
+    when nothing is called up), and the confusion counts. A lower
+    threshold catches more up days but calls more false alarms --
+    the point is the curve, not one number.
+    """
+    if len(probabilities) != len(y_test):
+        raise ValueError("probabilities and targets must be equal length")
+    rows = []
+    for threshold in thresholds:
+        predictions = [1 if p >= threshold else 0 for p in probabilities]
+        counts = confusion_counts(predictions, y_test)
+        up_total = counts["tp"] + counts["fn"]
+        called_up = counts["tp"] + counts["fp"]
+        rows.append(
+            {
+                "threshold": threshold,
+                "accuracy": accuracy(predictions, y_test),
+                "recall": counts["tp"] / up_total if up_total else 0.0,
+                "precision": counts["tp"] / called_up if called_up else 0.0,
+                "confusion": counts,
+            }
+        )
+    return rows
+
+
 def random_forest_accuracy(x_train, y_train, x_test, y_test):
     """Accuracy of a random forest on the test set.
 
@@ -450,6 +502,7 @@ def run(csv_path=CSV_PATH, test_fraction=0.2):
     )
     plain_predictions = logistic_predictions(x_train, y_train, x_test)
     balanced_predictions = balanced_logistic_predictions(x_train, y_train, x_test)
+    balanced_probabilities = balanced_logistic_probabilities(x_train, y_train, x_test)
     return {
         "n_days": len(closes),
         "n_samples": len(targets),
@@ -461,6 +514,7 @@ def run(csv_path=CSV_PATH, test_fraction=0.2):
         "logistic_confusion": confusion_counts(plain_predictions, y_test),
         "balanced_logistic": accuracy(balanced_predictions, y_test),
         "balanced_logistic_confusion": confusion_counts(balanced_predictions, y_test),
+        "threshold_sweep": threshold_sweep(balanced_probabilities, y_test),
         "random_forest": random_forest_accuracy(x_train, y_train, x_test, y_test),
         "persistence": accuracy(persistence_predictions(x_test), y_test),
         "majority": accuracy(majority_predictions(y_train, len(y_test)), y_test),
@@ -490,6 +544,16 @@ def main():
         f"{results['logistic_confusion']['tp']} of "
         f"{results['logistic_confusion']['tp'] + results['logistic_confusion']['fn']})"
     )
+    print("Balanced threshold sweep (test set, P(up) cut-off):")
+    for row in results["threshold_sweep"]:
+        print(
+            f"  >= {row['threshold']:.1f}: accuracy {row['accuracy']:.1%}, "
+            f"recall {row['recall']:.0%} "
+            f"({row['confusion']['tp']} of "
+            f"{row['confusion']['tp'] + row['confusion']['fn']} up days), "
+            f"precision {row['precision']:.0%} "
+            f"({row['confusion']['fp']} false up calls)"
+        )
     print(f"Random forest:       {results['random_forest']:.1%} accuracy")
     print(f"Persistence baseline: {results['persistence']:.1%} accuracy")
     print(f"Majority baseline:    {results['majority']:.1%} accuracy")
