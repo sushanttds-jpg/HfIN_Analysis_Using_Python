@@ -20,11 +20,30 @@ def daily_returns(closes):
     ]
 
 
+def max_drawdown(closes):
+    """Largest peak-to-trough decline, in percent (a positive number).
+
+    Walks the closes in order, tracking the running peak; the
+    drawdown on each day is (peak - close) / peak * 100. Returns 0.0
+    when the series never falls below a previous peak.
+    """
+    closes = [float(c) for c in closes]
+    if len(closes) < 2:
+        raise ValueError("need at least two closes to compute drawdown")
+    peak = closes[0]
+    worst = 0.0
+    for close in closes[1:]:
+        peak = max(peak, close)
+        worst = max(worst, (peak - close) / peak * 100.0)
+    return worst
+
+
 def return_stats(closes):
     """Mean daily return, volatility and a one-sample t-test vs zero.
 
     Returns a dict with n (trading days), mean (%/day), volatility
-    (sample standard deviation, %/day), t_stat and a two-sided p-value.
+    (sample standard deviation, %/day), t_stat, a two-sided p-value
+    and max_drawdown_pct (largest peak-to-trough decline, %).
     The p-value uses the normal approximation, which is fine here
     (n is ~100 trading days).
     """
@@ -44,4 +63,5 @@ def return_stats(closes):
         "volatility": vol,
         "t_stat": t_stat,
         "p_value": p_value,
+        "max_drawdown_pct": max_drawdown(closes),
     }
