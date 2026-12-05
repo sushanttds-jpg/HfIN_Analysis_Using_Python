@@ -28,9 +28,25 @@ close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. Merged into
   Nov 30).
 - Nov 30's total-trades count was never published, so that cell is
   blank — not zero, just unpublished.
-- Merged stats: mean +1.28%/day, volatility 5.62%, t = 2.47,
-  p = 0.0133 (still significant); max drawdown 67.2% (Apr 21 peak
-  1,386 → Nov 30 trough 454.1).
+- Merged stats (119 days): mean +1.28%/day, volatility 5.62%,
+  t = 2.47, p = 0.0133 (still significant); max drawdown 67.2%
+  (Apr 21 peak 1,386 → Nov 30 trough 454.1).
+
+## The Dec 3–4 extension (Dec 5, 2026)
+
+Two more closes, verified the same way (StockNepals and HamroShare
+agree on close and volume), merged Dec 5: 119 → 121 trading days,
+latest close Dec 4, 2026 (454.10).
+
+- Dec 3: close 460.00 (flat, 0.00%), open 460.00, high 472.50,
+  low 455.00, volume 5,331, turnover 2,467,201.30. Total trades
+  was not published in either readable source, so that cell is
+  blank — not zero, just unpublished.
+- Dec 4: close 454.10 (−1.28%), open 446.00, high 470.70,
+  low 446.00, volume 5,937, turnover 2,706,762.90, 149 trades.
+- Merged stats (121 days): mean +1.25%/day, volatility 5.58%,
+  t = 2.45, p = 0.0142 (still significant); max drawdown 67.2%
+  unchanged; longest down run still 16 days (Oct 29 – Nov 30).
 
 ## Known gaps and quirks
 

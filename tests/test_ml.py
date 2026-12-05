@@ -439,9 +439,9 @@ class TestWalkForward(unittest.TestCase):
 class TestRealDataset(unittest.TestCase):
     def test_real_csv_run(self):
         results = run(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(results["n_days"], 119)
-        self.assertEqual(results["n_samples"], 98)
-        self.assertEqual(results["n_train"], 78)
+        self.assertEqual(results["n_days"], 121)
+        self.assertEqual(results["n_samples"], 100)
+        self.assertEqual(results["n_train"], 80)
         self.assertEqual(results["n_test"], 20)
         self.assertEqual(results["n_features"], 7)
         for key in (
@@ -453,72 +453,73 @@ class TestRealDataset(unittest.TestCase):
         ):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
-        # Split: 3 up days in the 20-day test set (Oct 27 - Dec 2,
-        # including the two fresh backfill up days, Dec 1 and Dec 2).
-        # Plain logistic catches none; balanced catches 1, at the
-        # cost of 8 false up calls -- accuracy falls to 50%.
+        # Split: 2 up days in the 20-day test set (Oct 29 - Dec 4,
+        # the two fresh backfill up days, Dec 1 and Dec 2; Oct 28
+        # dropped out of the window, Dec 3 was flat, Dec 4 down).
+        # Plain logistic catches none; balanced catches none either,
+        # at the cost of 9 false up calls -- accuracy falls to 45%.
         self.assertEqual(
-            results["logistic_confusion"], {"tp": 0, "fn": 3, "fp": 0, "tn": 17}
+            results["logistic_confusion"], {"tp": 0, "fn": 2, "fp": 0, "tn": 18}
         )
         self.assertEqual(
             results["balanced_logistic_confusion"],
-            {"tp": 1, "fn": 2, "fp": 8, "tn": 9},
+            {"tp": 0, "fn": 2, "fp": 9, "tn": 9},
         )
-        self.assertAlmostEqual(results["logistic"], 17 / 20)
-        self.assertAlmostEqual(results["balanced_logistic"], 10 / 20)
+        self.assertAlmostEqual(results["logistic"], 18 / 20)
+        self.assertAlmostEqual(results["balanced_logistic"], 9 / 20)
         # Threshold sweep on the balanced model's test-set
         # probabilities: no cut-off beats always-down while catching
-        # up days. At 0.2-0.4 it catches all 3 but calls almost every
-        # day up (16-17 false alarms); at 0.6+ it catches none.
+        # up days. At 0.2-0.4 it catches both but calls almost every
+        # day up (17-18 false alarms); at 0.6+ it catches none.
         sweep = {row["threshold"]: row for row in results["threshold_sweep"]}
         self.assertEqual(
             [row["threshold"] for row in results["threshold_sweep"]],
             [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
         )
-        self.assertAlmostEqual(sweep[0.2]["accuracy"], 0.15)
+        self.assertAlmostEqual(sweep[0.2]["accuracy"], 0.1)
         self.assertAlmostEqual(sweep[0.2]["recall"], 1.0)
-        self.assertEqual(sweep[0.2]["confusion"], {"tp": 3, "fn": 0, "fp": 17, "tn": 0})
-        self.assertAlmostEqual(sweep[0.4]["accuracy"], 0.2)
+        self.assertEqual(sweep[0.2]["confusion"], {"tp": 2, "fn": 0, "fp": 18, "tn": 0})
+        self.assertAlmostEqual(sweep[0.4]["accuracy"], 0.15)
         self.assertAlmostEqual(sweep[0.4]["recall"], 1.0)
-        self.assertEqual(sweep[0.4]["confusion"], {"tp": 3, "fn": 0, "fp": 16, "tn": 1})
-        self.assertAlmostEqual(sweep[0.5]["accuracy"], 0.5)
-        self.assertAlmostEqual(sweep[0.5]["recall"], 1 / 3)
-        self.assertEqual(sweep[0.5]["confusion"], {"tp": 1, "fn": 2, "fp": 8, "tn": 9})
-        self.assertAlmostEqual(sweep[0.6]["accuracy"], 0.85)
+        self.assertEqual(sweep[0.4]["confusion"], {"tp": 2, "fn": 0, "fp": 17, "tn": 1})
+        self.assertAlmostEqual(sweep[0.5]["accuracy"], 0.45)
+        self.assertAlmostEqual(sweep[0.5]["recall"], 0.0)
+        self.assertEqual(sweep[0.5]["confusion"], {"tp": 0, "fn": 2, "fp": 9, "tn": 9})
+        self.assertAlmostEqual(sweep[0.6]["accuracy"], 0.9)
         self.assertAlmostEqual(sweep[0.6]["recall"], 0.0)
-        self.assertEqual(sweep[0.6]["confusion"], {"tp": 0, "fn": 3, "fp": 0, "tn": 17})
+        self.assertEqual(sweep[0.6]["confusion"], {"tp": 0, "fn": 2, "fp": 0, "tn": 18})
 
     def test_walk_forward_real_csv(self):
         results = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(results["n_days"], 119)
-        self.assertEqual(results["n_samples"], 98)
+        self.assertEqual(results["n_days"], 121)
+        self.assertEqual(results["n_samples"], 100)
         self.assertEqual(results["n_folds"], 6)
-        self.assertEqual(results["n_test_total"], 58)
+        self.assertEqual(results["n_test_total"], 60)
         self.assertEqual(
             [fold["n_train"] for fold in results["folds"]],
             [40, 50, 60, 70, 80, 90],
         )
         self.assertEqual(
             [fold["n_test"] for fold in results["folds"]],
-            [10, 10, 10, 10, 10, 8],
+            [10, 10, 10, 10, 10, 10],
         )
         self.assertGreater(results["n_up_total"], 0)
-        self.assertLess(results["n_up_total"], 58)
+        self.assertLess(results["n_up_total"], 60)
         self.assertLessEqual(results["logistic_missed_up"], results["n_up_total"])
         # Balanced walk-forward: catches 4 of the 12 up days (plain
         # catches none -- it misses all 12, including the two fresh
         # Dec 1-2 up days in fold 6) but makes 15 false up calls,
-        # so pooled accuracy stays at 60.3% -- below always-down.
+        # so pooled accuracy stays at 61.7% -- below always-down.
         self.assertEqual(results["n_up_total"], 12)
         self.assertEqual(results["balanced_logistic_missed_up"], 8)
         self.assertEqual(
             results["balanced_logistic_confusion"],
-            {"tp": 4, "fn": 8, "fp": 15, "tn": 31},
+            {"tp": 4, "fn": 8, "fp": 15, "tn": 33},
         )
-        self.assertAlmostEqual(results["balanced_logistic"], 35 / 58)
+        self.assertAlmostEqual(results["balanced_logistic"], 37 / 60)
         self.assertEqual(
             [fold["balanced_logistic"] for fold in results["folds"]],
-            [0.5, 0.8, 0.4, 0.9, 0.3, 0.75],
+            [0.5, 0.8, 0.4, 0.9, 0.3, 0.8],
         )
         for key in (
             "logistic",
@@ -542,15 +543,15 @@ class TestRealDataset(unittest.TestCase):
 
     def test_load_closes_is_chronological(self):
         pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(len(pairs), 119)
+        self.assertEqual(len(pairs), 121)
         dates = [d for d, _ in pairs]
         self.assertEqual(dates, sorted(dates))
         self.assertEqual(str(dates[0]), "2026-03-15")
-        self.assertEqual(str(dates[-1]), "2026-12-02")
+        self.assertEqual(str(dates[-1]), "2026-12-04")
 
     def test_load_closes_volumes(self):
         triples = load_closes_volumes(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(len(triples), 119)
+        self.assertEqual(len(triples), 121)
         dates = [d for d, _, _ in triples]
         self.assertEqual(dates, sorted(dates))
         # Volumes are never negative; one real trading day
@@ -564,7 +565,7 @@ class TestRealDataset(unittest.TestCase):
 
     def test_load_market_rows(self):
         rows = load_market_rows(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(len(rows), 119)
+        self.assertEqual(len(rows), 121)
         dates = [d for d, _, _, _, _, _ in rows]
         self.assertEqual(dates, sorted(dates))
         # High is never below low; values are never negative.
@@ -575,8 +576,8 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(str(first[0]), "2026-03-15")
         self.assertEqual(first[1:], (122.9, 122.9, 110.7, 140, 16688.0))
         last = rows[-1]
-        self.assertEqual(str(last[0]), "2026-12-02")
-        self.assertEqual(last[1:], (460.0, 480.0, 454.0, 15721, 7346137.4))
+        self.assertEqual(str(last[0]), "2026-12-04")
+        self.assertEqual(last[1:], (454.1, 470.7, 446.0, 5937, 2706762.9))
         # Closes line up with the closes loader.
         pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
         self.assertEqual([(d, c) for d, c, _, _, _, _ in rows], pairs)

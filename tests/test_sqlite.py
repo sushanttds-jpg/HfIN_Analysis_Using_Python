@@ -132,13 +132,13 @@ class TestRealDataset(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "hfin.db"
             stored = load_csv_to_db(REPO_ROOT / "hfin_stock_data.csv", db_path)
-            self.assertEqual(stored, 119)
+            self.assertEqual(stored, 121)
             stats = summary(db_path)
             self.assertEqual(stats["first_date"], "2026-03-15")
-            self.assertEqual(stats["last_date"], "2026-12-02")
+            self.assertEqual(stats["last_date"], "2026-12-04")
             self.assertEqual(stats["peak_close"], 1386.0)
             self.assertEqual(stats["peak_date"], "2026-04-21")
-            self.assertEqual(stats["latest_close"], 460.0)
+            self.assertEqual(stats["latest_close"], 454.1)
 
     def test_real_csv_longest_down_streak(self):
         # The post-freeze slide: 16 straight down closes, Oct 29 -
