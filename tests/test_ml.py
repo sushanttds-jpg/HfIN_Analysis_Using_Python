@@ -439,9 +439,9 @@ class TestWalkForward(unittest.TestCase):
 class TestRealDataset(unittest.TestCase):
     def test_real_csv_run(self):
         results = run(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(results["n_days"], 122)
-        self.assertEqual(results["n_samples"], 101)
-        self.assertEqual(results["n_train"], 81)
+        self.assertEqual(results["n_days"], 123)
+        self.assertEqual(results["n_samples"], 102)
+        self.assertEqual(results["n_train"], 82)
         self.assertEqual(results["n_test"], 20)
         self.assertEqual(results["n_features"], 7)
         for key in (
@@ -453,9 +453,9 @@ class TestRealDataset(unittest.TestCase):
         ):
             self.assertGreaterEqual(results[key], 0.0)
             self.assertLessEqual(results[key], 1.0)
-        # Split: 2 up days in the 20-day test set (Oct 30 - Dec 7,
-        # the two fresh backfill up days, Dec 1 and Dec 2; Oct 29
-        # dropped out of the window, Dec 7 down).
+        # Split: 2 up days in the 20-day test set (Nov 2 - Dec 8,
+        # the two fresh backfill up days, Dec 1 and Dec 2; Oct 30
+        # dropped out of the window, Dec 8 down).
         # Plain logistic catches none; balanced catches none either,
         # at the cost of 8 false up calls -- accuracy falls to 50%.
         self.assertEqual(
@@ -491,17 +491,17 @@ class TestRealDataset(unittest.TestCase):
 
     def test_walk_forward_real_csv(self):
         results = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(results["n_days"], 122)
-        self.assertEqual(results["n_samples"], 101)
+        self.assertEqual(results["n_days"], 123)
+        self.assertEqual(results["n_samples"], 102)
         self.assertEqual(results["n_folds"], 7)
-        self.assertEqual(results["n_test_total"], 61)
+        self.assertEqual(results["n_test_total"], 62)
         self.assertEqual(
             [fold["n_train"] for fold in results["folds"]],
             [40, 50, 60, 70, 80, 90, 100],
         )
         self.assertEqual(
             [fold["n_test"] for fold in results["folds"]],
-            [10, 10, 10, 10, 10, 10, 1],
+            [10, 10, 10, 10, 10, 10, 2],
         )
         self.assertGreater(results["n_up_total"], 0)
         self.assertLess(results["n_up_total"], 60)
@@ -509,15 +509,15 @@ class TestRealDataset(unittest.TestCase):
         # Balanced walk-forward: catches 4 of the 12 up days (plain
         # catches none -- it misses all 12, including the two fresh
         # Dec 1-2 up days in fold 6) but makes 15 false up calls,
-        # so pooled accuracy stays at 62.3% -- below always-down.
-        # Fold 7 is a single day (Dec 7, down).
+        # so pooled accuracy stays at 62.9% -- below always-down.
+        # Fold 7 is two days (Dec 7-8, both down).
         self.assertEqual(results["n_up_total"], 12)
         self.assertEqual(results["balanced_logistic_missed_up"], 8)
         self.assertEqual(
             results["balanced_logistic_confusion"],
-            {"tp": 4, "fn": 8, "fp": 15, "tn": 34},
+            {"tp": 4, "fn": 8, "fp": 15, "tn": 35},
         )
-        self.assertAlmostEqual(results["balanced_logistic"], 38 / 61)
+        self.assertAlmostEqual(results["balanced_logistic"], 39 / 62)
         self.assertEqual(
             [fold["balanced_logistic"] for fold in results["folds"]],
             [0.5, 0.8, 0.4, 0.9, 0.3, 0.8, 1.0],
@@ -544,15 +544,15 @@ class TestRealDataset(unittest.TestCase):
 
     def test_load_closes_is_chronological(self):
         pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(len(pairs), 122)
+        self.assertEqual(len(pairs), 123)
         dates = [d for d, _ in pairs]
         self.assertEqual(dates, sorted(dates))
         self.assertEqual(str(dates[0]), "2026-03-15")
-        self.assertEqual(str(dates[-1]), "2026-12-07")
+        self.assertEqual(str(dates[-1]), "2026-12-08")
 
     def test_load_closes_volumes(self):
         triples = load_closes_volumes(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(len(triples), 122)
+        self.assertEqual(len(triples), 123)
         dates = [d for d, _, _ in triples]
         self.assertEqual(dates, sorted(dates))
         # Volumes are never negative; one real trading day
@@ -566,7 +566,7 @@ class TestRealDataset(unittest.TestCase):
 
     def test_load_market_rows(self):
         rows = load_market_rows(REPO_ROOT / "hfin_stock_data.csv")
-        self.assertEqual(len(rows), 122)
+        self.assertEqual(len(rows), 123)
         dates = [d for d, _, _, _, _, _ in rows]
         self.assertEqual(dates, sorted(dates))
         # High is never below low; values are never negative.
@@ -577,8 +577,8 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(str(first[0]), "2026-03-15")
         self.assertEqual(first[1:], (122.9, 122.9, 110.7, 140, 16688.0))
         last = rows[-1]
-        self.assertEqual(str(last[0]), "2026-12-07")
-        self.assertEqual(last[1:], (452.0, 460.0, 450.0, 9246, 4211732.5))
+        self.assertEqual(str(last[0]), "2026-12-08")
+        self.assertEqual(last[1:], (445.0, 456.0, 445.0, 17292, 7783789.4))
         # Closes line up with the closes loader.
         pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
         self.assertEqual([(d, c) for d, c, _, _, _, _ in rows], pairs)
