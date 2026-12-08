@@ -93,6 +93,14 @@ latest close Dec 8, 2026 (445.00).
   Sun–Thu. Nov 9–12 was the Tihar holiday and Nov 14–16 was
   Chhath, which is why those days are missing.
 
+- **Dec 7, 2026: duplicate merge + re-run in history.** The Dec 7
+  merge and stats/ML re-run each appear twice in main's history
+  (`7c06f9e` + `ce6f25b`, then `3101e4e` + `4bb1900`) with identical
+  file contents — the evening check worker and the main agent both
+  pushed the same batch within a minute of each other, each on the
+  owner's approval tap. The dataset and numbers are unaffected; the
+  duplication is history only, not data.
+
 ## What would unblock live data again
 
 - The `nepsepy` client (`pip install nepsepy`) is the candidate live
