@@ -5,7 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hfin_sqlite import load_csv_to_db, longest_down_streak, monthly_avg_close, summary
+from hfin_sqlite import (
+    load_csv_to_db,
+    longest_down_streak,
+    longest_up_streak,
+    monthly_avg_close,
+    summary,
+)
 
 FIXTURE_ROWS = [
     {
@@ -127,6 +133,49 @@ class TestLongestDownStreak(unittest.TestCase):
             )
 
 
+class TestLongestUpStreak(unittest.TestCase):
+    def _load_closes(self, tmp, closes):
+        csv_path = Path(tmp) / "streak.csv"
+        db_path = Path(tmp) / "streak.db"
+        with csv_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(
+                [
+                    "BUSINESS DATE",
+                    "CLOSE PRICE",
+                    "HIGH PRICE",
+                    "LOW PRICE",
+                    "TOTAL TRADED QUANTITY",
+                    "TOTAL TRADED VALUE",
+                    "TOTAL TRADES",
+                ]
+            )
+            for i, close in enumerate(closes):
+                writer.writerow(
+                    [f"2026-03-{15 + i:02d}", close, close, close, 100, 1000, 1]
+                )
+        load_csv_to_db(csv_path, db_path)
+        return db_path
+
+    def test_finds_longest_run(self):
+        # Up, up, down, then up x3: the longest run is the last
+        # three days, not the first two.
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._load_closes(tmp, [100, 110, 120, 115, 130, 140, 150])
+            self.assertEqual(
+                longest_up_streak(db_path),
+                {"days": 3, "start_date": "2026-03-19", "end_date": "2026-03-21"},
+            )
+
+    def test_no_up_day_is_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._load_closes(tmp, [100, 90, 80])
+            self.assertEqual(
+                longest_up_streak(db_path),
+                {"days": 0, "start_date": None, "end_date": None},
+            )
+
+
 class TestRealDataset(unittest.TestCase):
     def test_real_csv_loads(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -151,6 +200,19 @@ class TestRealDataset(unittest.TestCase):
             self.assertEqual(
                 longest_down_streak(db_path),
                 {"days": 16, "start_date": "2026-10-29", "end_date": "2026-11-30"},
+            )
+
+    def test_real_csv_longest_up_streak(self):
+        # The climb to the peak: 25 straight up closes, Mar 16 -
+        # Apr 21, 2026 (122.9 -> 1,386.0). The mirror image of the
+        # 16-day down run, and the longest winning run in the
+        # dataset by a wide margin.
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "hfin.db"
+            load_csv_to_db(REPO_ROOT / "hfin_stock_data.csv", db_path)
+            self.assertEqual(
+                longest_up_streak(db_path),
+                {"days": 25, "start_date": "2026-03-16", "end_date": "2026-04-21"},
             )
 
 

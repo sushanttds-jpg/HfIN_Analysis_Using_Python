@@ -151,6 +151,36 @@ def longest_down_streak(db_path):
     return best
 
 
+def longest_up_streak(db_path):
+    """Longest run of consecutive up closes.
+
+    An up day is a trading day whose close is above the previous
+    trading day's close. Returns {"days": n, "start_date": first up
+    close of the run, "end_date": last up close of the run}, or
+    {"days": 0, "start_date": None, "end_date": None} when no day
+    closed up. The mirror of longest_down_streak, same shape.
+    """
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(STREAK_SQL).fetchall()
+    best = {"days": 0, "start_date": None, "end_date": None}
+    run_start = None
+    run_days = 0
+    for i in range(1, len(rows)):
+        if rows[i][1] > rows[i - 1][1]:
+            if run_days == 0:
+                run_start = rows[i][0]
+            run_days += 1
+            if run_days > best["days"]:
+                best = {
+                    "days": run_days,
+                    "start_date": run_start,
+                    "end_date": rows[i][0],
+                }
+        else:
+            run_days = 0
+    return best
+
+
 def main():
     """Build the database from the CSV and optionally print a summary."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -182,6 +212,12 @@ def main():
             print(
                 f"Longest down run: {streak['days']} days, "
                 f"{streak['start_date']} to {streak['end_date']}"
+            )
+        up_streak = longest_up_streak(args.db)
+        if up_streak["days"]:
+            print(
+                f"Longest up run: {up_streak['days']} days, "
+                f"{up_streak['start_date']} to {up_streak['end_date']}"
             )
         for month, avg in monthly_avg_close(args.db):
             print(f"  {month}: avg close NPR {avg}")
