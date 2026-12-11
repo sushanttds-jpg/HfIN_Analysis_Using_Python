@@ -12,8 +12,8 @@ the training set):
   * logistic regression (Scikit-learn, scaled)
   * random forest (Scikit-learn, 200 trees)
 
-Up days are rare in this dataset (only 19% of the test split, 14
-of the 64 walk-forward test days), and the plain logistic model
+Up days are rare in this dataset (only 24% of the test split, 15
+of the 65 walk-forward test days), and the plain logistic model
 never predicts up at all -- it scores by calling every day down.
 So a third model is reported alongside, to test whether the miss
 is a weighting problem rather than a feature problem:
@@ -36,7 +36,7 @@ out. The pooled accuracy across all folds, and how many of the up
 days the logistic model missed (error analysis), are the honest
 numbers. See the README for the reading of the results.
 
-With only 125 trading days this is a baseline, not a trading signal.
+With only 126 trading days this is a baseline, not a trading signal.
 See the README for the honest reading of the results.
 """
 

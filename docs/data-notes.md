@@ -101,6 +101,20 @@ latest close Dec 10, 2026 (452.10).
   down run still 16 days (Oct 29 – Nov 30). Dec 9–10 were the
   second back-to-back up days since the freeze (after Dec 1–2).
 
+## The Dec 11 extension (Dec 11, 2026)
+
+One more close, verified the same way (StockNepals and HamroShare
+agree on close and volume), merged Dec 11: 125 → 126 trading days,
+latest close Dec 11, 2026 (455.10).
+
+- Dec 11: close 455.10 (+0.66%), open 452.10, high 464.00,
+  low 452.10, volume 13,990, turnover 6,402,799.70, 188 trades.
+- Merged stats (126 days): mean +1.20%/day, volatility 5.48%,
+  t = 2.45, p = 0.0142 (still significant); max drawdown 67.9%
+  (trough still Dec 8, 445.0 — Dec 11 closed above it); longest
+  down run still 16 days (Oct 29 – Nov 30). Dec 9–11 were three
+  up days in a row.
+
 ## Known gaps and quirks
 
 - **Aug–Sep 2026: no rows.** The core CSV jumps from the summer to
