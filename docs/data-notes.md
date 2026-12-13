@@ -141,6 +141,17 @@ latest close Dec 11, 2026 (455.10).
   pushed the same batch within a minute of each other, each on the
   owner's approval tap. The dataset and numbers are unaffected; the
   duplication is history only, not data.
+- **Dec 10, 2026: duplicate merge in history (again).** The Dec 10
+  merge appears twice in main's history (`717d5b1`, then the
+  identical `1a44288` landed between the stats re-run `26bdf14` and
+  the up-streak commit `806e5a4`). Same cause as Dec 7: the evening
+  check worker had stalled, so the main agent built and pushed the
+  batch; the worker later finished its own copy and its merge push
+  was approved too. The CSV was verified clean afterwards — 125 rows
+  at that point, Dec 10 appearing exactly once. The duplication is
+  history only, not data. Since then the division of labour is
+  fixed: the worker starts only the first push and the main agent
+  continues, so only one merge card is ever waiting.
 
 ## What would unblock live data again
 
