@@ -28,6 +28,9 @@ from hfin_ml import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Frozen copy of the data as of 2026-12-11 (126 trading days). The pinned numbers below
+# were computed on it; the live CSV grows every day, so it can't be used for exact checks.
+SNAPSHOT = REPO_ROOT / "tests" / "fixtures" / "hfin_stock_data_2026-12-11.csv"
 
 # Steady ~+1% a day: every next-day move is up.
 STEADY_UP = [100 + i for i in range(30)]
@@ -438,7 +441,7 @@ class TestWalkForward(unittest.TestCase):
 
 class TestRealDataset(unittest.TestCase):
     def test_real_csv_run(self):
-        results = run(REPO_ROOT / "hfin_stock_data.csv")
+        results = run(SNAPSHOT)
         self.assertEqual(results["n_days"], 126)
         self.assertEqual(results["n_samples"], 105)
         self.assertEqual(results["n_train"], 84)
@@ -490,7 +493,7 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(sweep[0.6]["confusion"], {"tp": 0, "fn": 5, "fp": 0, "tn": 16})
 
     def test_walk_forward_real_csv(self):
-        results = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
+        results = walk_forward_run(SNAPSHOT)
         self.assertEqual(results["n_days"], 126)
         self.assertEqual(results["n_samples"], 105)
         self.assertEqual(results["n_folds"], 7)
@@ -534,17 +537,17 @@ class TestRealDataset(unittest.TestCase):
             self.assertLessEqual(results[key], 1.0)
 
     def test_walk_forward_is_deterministic(self):
-        first = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
-        second = walk_forward_run(REPO_ROOT / "hfin_stock_data.csv")
+        first = walk_forward_run(SNAPSHOT)
+        second = walk_forward_run(SNAPSHOT)
         self.assertEqual(first, second)
 
     def test_run_is_deterministic(self):
-        first = run(REPO_ROOT / "hfin_stock_data.csv")
-        second = run(REPO_ROOT / "hfin_stock_data.csv")
+        first = run(SNAPSHOT)
+        second = run(SNAPSHOT)
         self.assertEqual(first, second)
 
     def test_load_closes_is_chronological(self):
-        pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
+        pairs = load_closes(SNAPSHOT)
         self.assertEqual(len(pairs), 126)
         dates = [d for d, _ in pairs]
         self.assertEqual(dates, sorted(dates))
@@ -552,7 +555,7 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(str(dates[-1]), "2026-12-11")
 
     def test_load_closes_volumes(self):
-        triples = load_closes_volumes(REPO_ROOT / "hfin_stock_data.csv")
+        triples = load_closes_volumes(SNAPSHOT)
         self.assertEqual(len(triples), 126)
         dates = [d for d, _, _ in triples]
         self.assertEqual(dates, sorted(dates))
@@ -562,11 +565,11 @@ class TestRealDataset(unittest.TestCase):
         zero_days = [d for d, _, v in triples if v == 0]
         self.assertEqual([str(d) for d in zero_days], ["2026-06-12"])
         # Volumes line up with the closes loader.
-        pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
+        pairs = load_closes(SNAPSHOT)
         self.assertEqual([(d, c) for d, c, _ in triples], pairs)
 
     def test_load_market_rows(self):
-        rows = load_market_rows(REPO_ROOT / "hfin_stock_data.csv")
+        rows = load_market_rows(SNAPSHOT)
         self.assertEqual(len(rows), 126)
         dates = [d for d, _, _, _, _, _ in rows]
         self.assertEqual(dates, sorted(dates))
@@ -581,7 +584,7 @@ class TestRealDataset(unittest.TestCase):
         self.assertEqual(str(last[0]), "2026-12-11")
         self.assertEqual(last[1:], (455.1, 464.0, 452.1, 13990, 6402799.7))
         # Closes line up with the closes loader.
-        pairs = load_closes(REPO_ROOT / "hfin_stock_data.csv")
+        pairs = load_closes(SNAPSHOT)
         self.assertEqual([(d, c) for d, c, _, _, _, _ in rows], pairs)
 
 
