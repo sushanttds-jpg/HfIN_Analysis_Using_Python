@@ -53,6 +53,8 @@ FIXTURE_ROWS = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Frozen copy of the data as of 2026-12-11 (126 trading days); the live CSV grows daily.
+SNAPSHOT = REPO_ROOT / "tests" / "fixtures" / "hfin_stock_data_2026-12-11.csv"
 
 
 class TestLoadCsv(unittest.TestCase):
@@ -180,7 +182,7 @@ class TestRealDataset(unittest.TestCase):
     def test_real_csv_loads(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "hfin.db"
-            stored = load_csv_to_db(REPO_ROOT / "hfin_stock_data.csv", db_path)
+            stored = load_csv_to_db(SNAPSHOT, db_path)
             self.assertEqual(stored, 126)
             stats = summary(db_path)
             self.assertEqual(stats["first_date"], "2026-03-15")
@@ -196,7 +198,7 @@ class TestRealDataset(unittest.TestCase):
         # to 446.4, 452.1 and 455.1).
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "hfin.db"
-            load_csv_to_db(REPO_ROOT / "hfin_stock_data.csv", db_path)
+            load_csv_to_db(SNAPSHOT, db_path)
             self.assertEqual(
                 longest_down_streak(db_path),
                 {"days": 16, "start_date": "2026-10-29", "end_date": "2026-11-30"},
@@ -209,7 +211,7 @@ class TestRealDataset(unittest.TestCase):
         # dataset by a wide margin.
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "hfin.db"
-            load_csv_to_db(REPO_ROOT / "hfin_stock_data.csv", db_path)
+            load_csv_to_db(SNAPSHOT, db_path)
             self.assertEqual(
                 longest_up_streak(db_path),
                 {"days": 25, "start_date": "2026-03-16", "end_date": "2026-04-21"},
