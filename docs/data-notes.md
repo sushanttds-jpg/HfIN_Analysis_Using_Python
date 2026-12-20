@@ -115,6 +115,20 @@ latest close Dec 11, 2026 (455.10).
   down run still 16 days (Oct 29 – Nov 30). Dec 9–11 were three
   up days in a row.
 
+## The Dec 14 extension (Dec 14, 2026)
+
+One more close merged Dec 14 (from `hfin_backfill_dec14.csv`): 126 → 127
+trading days, latest close Dec 14, 2026 (449.00). Unlike the entries above,
+this note does not record a two-source check; the figures are the ones in
+the CSV.
+
+- Dec 14: close 449.00 (-1.34%), high 453.00, low 448.00, volume 7,219,
+  turnover 3,254,527.10, 149 trades.
+- Merged stats (127 days, same method as above): mean +1.18%/day,
+  volatility 5.46%, t = 2.43, p = 0.0152 (still significant); max drawdown
+  67.9% (trough still Dec 8, 445.0 - Dec 14 closed above it). It broke the
+  Dec 9-11 run of up days.
+
 ## Known gaps and quirks
 
 - **Aug–Sep 2026: no rows.** The core CSV jumps from the summer to
