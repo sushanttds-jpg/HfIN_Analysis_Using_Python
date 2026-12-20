@@ -89,7 +89,7 @@ pip install -r requirements.txt
 python3 hfin_ml.py
 ```
 
-Result on the current dataset (126 trading days, 105 samples — the 20-day momentum feature needs 20 prior returns; test window Nov 3 – Dec 11, 2026):
+Result on the frozen snapshot `tests/fixtures/hfin_stock_data_2026-12-11.csv` (126 trading days, 105 samples — the 20-day momentum feature needs 20 prior returns; test window Nov 3 – Dec 11, 2026):
 
 | Model | Test accuracy |
 |---|---|
