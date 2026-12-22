@@ -14,6 +14,7 @@ Covers:
 import tempfile
 import unittest
 import urllib.error
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,7 @@ from scripts.update_hfin import (
     record_holiday,
     update_hfin_csv,
     validate_hfin_record,
+    warn_if_feed_is_stale,
 )
 
 SAMPLE_CSV_CONTENT = """//Data taken From : https://nepalstock.com.np/stock-trading
@@ -140,6 +142,14 @@ class TestHfinUpdater(unittest.TestCase):
 
         # File must remain untouched
         self.assertEqual(self.csv_path.read_text(encoding="utf-8"), initial_content)
+
+    def test_stale_feed_warning(self):
+        with patch("builtins.print") as fake_print:
+            self.assertIsNone(warn_if_feed_is_stale("2026-12-18", today=date(2026, 12, 21)))
+            fake_print.assert_not_called()
+            msg = warn_if_feed_is_stale("2026-12-09", today=date(2026, 12, 21))
+        self.assertIn("12 days old", msg)
+        self.assertTrue(fake_print.call_args.args[0].startswith("::warning"))
 
     @patch("scripts.update_hfin.fetch_json")
     def test_dry_run_mode(self, mock_fetch):

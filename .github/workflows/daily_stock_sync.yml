@@ -2,9 +2,9 @@ name: Daily HFIN Stock Sync
 
 on:
   schedule:
-    # NEPSE trades Sunday through Thursday and closes at 3:00 PM NPT (UTC+5:45).
+    # NEPSE trades Monday through Friday (since Apr 6, 2026) and closes at 3:00 PM NPT (UTC+5:45).
     # 10:30 UTC = 4:15 PM NPT, ensuring day's trading is finalized and published.
-    - cron: '30 10 * * 0-4'
+    - cron: '30 10 * * 1-5'
   workflow_dispatch:
 
 permissions:

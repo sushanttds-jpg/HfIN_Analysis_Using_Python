@@ -9,13 +9,11 @@ Data Source:
   - Docs: https://shubhamnpk.github.io/yonepse/pages/docs.html
   Note: This feed is maintained by a third party and is not an official NEPSE service.
 
-Status (2026-11-26):
-  The YONEPSE feed has been frozen since 2026-11-06T14:59 (all symbols,
-  not just HFIN). The updater is working as designed — its duplicate
-  guard correctly finds the latest date already recorded and adds
-  nothing, so the daily workflow has nothing to commit. Daily data
-  commits resume once a replacement live source is verified; see the
-  "Data Freshness" note in README.md.
+Status (2026-12-22):
+  The feed stalls for weeks at a time: it stood still at 2026-11-06, then
+  jumped to 2026-12-09 and stopped again. The updater adds nothing while the
+  feed is stale, and warn_if_feed_is_stale() puts a warning on the workflow
+  run so a stalled feed no longer looks like a normal quiet day.
 """
 
 import argparse
@@ -25,7 +23,7 @@ import logging
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -181,6 +179,20 @@ def check_market_finalization(
     return True, "Market is closed; recording end-of-day summary."
 
 
+def warn_if_feed_is_stale(record_date: str, today: date | None = None, max_days: int = 5) -> str | None:
+    """
+    Return a warning (and print it as a GitHub Actions annotation) when the feed's
+    newest record is more than max_days old. Five days leaves room for a long weekend.
+    """
+    today = today or datetime.now(NEPAL_TZ).date()
+    age = (today - date.fromisoformat(record_date)).days
+    if age <= max_days:
+        return None
+    msg = f"Feed is stale: its newest HFIN record is {record_date}, {age} days old."
+    print(f"::warning title=Stale HFIN feed::{msg}")
+    return msg
+
+
 def read_existing_csv(csv_path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """
     Read the existing CSV, separating comment lines and header from data rows.
@@ -250,6 +262,8 @@ def update_hfin_csv(
     record_date = validated["date"]
     logger.info("Fetched HFIN record for %s (Close: NPR %s, High: %s, Low: %s, Volume: %s)",
                 record_date, validated["close"], validated["high"], validated["low"], validated["volume"])
+
+    warn_if_feed_is_stale(record_date)
 
     # Duplicate check
     if record_date in existing_dates:
