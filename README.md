@@ -1,7 +1,12 @@
 # HFIN — NEPSE Market Analysis & Automated Price Tracking
+
+[![CI Pipeline](https://github.com/sushanttds-jpg/HfIN_Analysis_Using_Python/actions/workflows/ci.yml/badge.svg)](https://github.com/sushanttds-jpg/HfIN_Analysis_Using_Python/actions/workflows/ci.yml)
+
 ### Hotel Forest Inn Ltd | Nepal Stock Exchange (NEPSE) | Reliable Market Dataset
 
-A data science analysis and reproducible tracking project for **Hotel Forest Inn Limited (HFIN)** on the Nepal Stock Exchange. This repository maintains a verified historical price dataset and analyzes how market speculation, political events, and thin-float trading dynamics affect stock behavior.
+A data science analysis and reproducible tracking project for **Hotel Forest Inn Limited (HFIN)** on the Nepal Stock Exchange. It keeps a documented price dataset, describes the stock's 11x rise and fall in 2026, and tests whether simple models can predict the next day's direction (they can't).
+
+![HFIN event study dashboard](hfin_event_study.png)
 
 ---
 
@@ -9,13 +14,15 @@ A data science analysis and reproducible tracking project for **Hotel Forest Inn
 
 | Event | Date | Price (NPR) |
 |---|---|---|
-| Data starts (post-election) | Mar 12, 2026 | 111.8 |
+| First close in dataset | Mar 15, 2026 | 122.9 |
 | Balen Shah sworn in (RSP majority) | Mar 29, 2026 | 289.1 |
 | Peak price | Apr 21, 2026 | 1,386.0 |
 | Consolidated post-correction | Oct 6, 2026 | 550.5 |
-| Latest close in dataset | Dec 11, 2026 | 455.1 |
-| **Total peak gain** | | **+1,140%** |
-| Current correction from peak | | -67.9% |
+| Lowest close since the peak | Dec 8, 2026 | 445.0 |
+| Latest close in dataset | Dec 14, 2026 | 449.0 |
+| **First close to peak** | | **+1,028%** |
+| Latest close vs peak | | -67.6% |
+| Maximum drawdown (Apr 21 to Dec 8) | | -67.9% |
 
 *The swearing-in was Fri Mar 27, 2026, a NEPSE non-trading day — NPR 289.1 is the close of the first trading session after it (Sun Mar 29).*
 
@@ -28,22 +35,25 @@ HfIN_Analysis_Using_Python/
 ├── .github/workflows/
 │   ├── daily_stock_sync.yml                       # Scheduled GitHub Actions cron for daily market sync
 │   └── ci.yml                                     # Continuous integration (Ruff linting + tests)
-├── assets/                                        # Generated charts & reference figures
 ├── docs/
-│   └── about_hfin.md                              # Company background & dataset metadata
+│   ├── about_hfin.md                              # Company background & dataset metadata
+│   └── data-notes.md                              # Where every row came from, gaps and quirks
 ├── hfin_stock_data.csv                            # Core historical OHLCV dataset
 ├── Stock Trading of Hotel Forest Inn Limited.csv  # Legacy raw file (see Data Freshness note)
 ├── hfin_analysis.py                               # Event study visualization & return analysis script
 ├── hfin_stats.py                                  # Return statistics (mean, volatility, t-test) — stdlib only
-├── hfin_ml.py                                   # Next-day direction models (logistic + balanced logistic + random forest, Scikit-learn)
+├── hfin_ml.py                                     # Next-day direction models (logistic + balanced logistic + random forest, Scikit-learn)
 ├── hfin_sqlite.py                                 # SQLite mirror of the dataset + SQL queries — stdlib only
+├── hfin_backfill_*.csv                            # Closes added by hand while the feed was stalled
 ├── hfin_event_study.png                           # Exported 5-panel dashboard chart
 ├── scripts/
 │   └── update_hfin.py                             # Automated daily price updater CLI
 ├── tests/
-│   ├── test_updater.py                            # Comprehensive test suite (unittest)
-│   └── test_stats.py                              # Return-statistics unit tests
-│   └── test_sqlite.py                             # SQLite storage + query tests
+│   ├── fixtures/                                  # Frozen 126-day snapshot for the exact-result tests
+│   ├── test_updater.py                            # Price updater tests
+│   ├── test_live_data.py                          # Sanity checks on the live CSV
+│   ├── test_stats.py                              # Return-statistics unit tests
+│   ├── test_sqlite.py                             # SQLite storage + query tests
 │   └── test_ml.py                                 # Next-day direction model tests (logistic + balanced logistic + random forest)
 ├── requirements.txt                               # Minimal Python dependencies
 ├── .gitignore                                     # Clean VCS exclusions
@@ -82,7 +92,7 @@ This builds `hfin.db` (gitignored) from `hfin_stock_data.csv` and prints trading
 
 ## 🤖 ML Baseline — Next-Day Direction
 
-Predict whether tomorrow's close is up or down, from price history and volume only. Features are yesterday's return, the 5-day, 10-day and 20-day mean returns (momentum at three horizons), yesterday's traded-volume change, yesterday's intraday range ((high − low) / close — a volatility proxy), and yesterday's traded-value (turnover) change. Three Scikit-learn models are compared — logistic regression, the same logistic model with `class_weight="balanced"`, and a 200-tree random forest — on a chronological train/test split (first 80% train, last 20% test — no shuffling, this is a time series). The balanced variant is there to test whether the plain model's missed up days are a weighting problem: up days are rare here, so it is pushed to predict up sometimes, and its confusion counts (up days caught vs false up calls) are reported alongside its accuracy.
+This section uses data through Dec 11. Predict whether tomorrow's close is up or down, from price history and volume only. Features are yesterday's return, the 5-day, 10-day and 20-day mean returns (momentum at three horizons), yesterday's traded-volume change, yesterday's intraday range ((high − low) / close — a volatility proxy), and yesterday's traded-value (turnover) change. Three Scikit-learn models are compared — logistic regression, the same logistic model with `class_weight="balanced"`, and a 200-tree random forest — on a chronological train/test split (first 80% train, last 20% test — no shuffling, this is a time series). The balanced variant is there to test whether the plain model's missed up days are a weighting problem: up days are rare here, so it is pushed to predict up sometimes, and its confusion counts (up days caught vs false up calls) are reported alongside its accuracy.
 
 ```bash
 pip install -r requirements.txt
@@ -206,22 +216,24 @@ python3 hfin_analysis.py
 - **Automated Feed:** [YONEPSE Public JSON Data Feed](https://shubhamnpk.github.io/yonepse) ([docs](https://shubhamnpk.github.io/yonepse/pages/docs.html)).
   > *Disclaimer: The YONEPSE data feed is a community-maintained third-party scraper feed and is not an official service of NEPSE. The updater cross-checks finalization status and market closure before recording data.*
 
-### ⚠️ Data Freshness (as of Dec 5, 2026)
+### ⚠️ Data Freshness (as of Dec 22, 2026)
 
-- The YONEPSE feed **froze on Nov 6, 2026 (last update 14:59 NPT)** — every symbol, not just HFIN. No live feed has replaced it yet, so the dataset below Nov 6 comes from a verified backfill, not the updater.
-- The updater (`scripts/update_hfin.py`) and the daily GitHub Actions sync are **not broken**: the updater's duplicate guard correctly sees Nov 6 already recorded and adds nothing, so the workflow has nothing to commit.
-- **Correction (Nov 29, 2026): NEPSE trades Mon–Fri, 11 AM–3 PM, since Apr 6, 2026** — not Sun–Thu as previously assumed. The Fri Nov 13 and Fri Nov 20 closes are real trading days; Nov 9–12 was the Tihar holiday and Nov 14–16 was Chhath, which is why those days are missing.
-- The missing Nov 13 – Dec 2 closes (13 trading days, 514.9 → 460.00, −10.7%) were **verified from two independent sources that agree exactly** (StockNepals and HamroShare; both match the CSV's Nov 6 anchor row), and the legacy `Stock Trading of Hotel Forest Inn Limited.csv` file agrees with them on close/high/low/volume for Nov 13, 17, 18, 19, 20 and 24. Its Nov 23 row wrongly read MARKET CLOSED (a Monday labelled WEEKEND); corrected Dec 3 to the verified close 479 (high 483, low 473, volume 11,224). They were **merged into `hfin_stock_data.csv` on Dec 3, 2026** with the repo owner's approval (106 → 119 trading days). Nov 30's total-trades count was never published, so that cell is blank — not zero, just unpublished. Dec 1 (+0.95%) and Dec 2 (+0.35%) were the first back-to-back up days since the freeze. Dec 3 closed flat at 460.00 (0.00%) and Dec 4 fell to 454.10 (−1.28%); both verified the same way (StockNepals and HamroShare agree on close and volume) and merged Dec 5 (119 → 121 trading days). Merged stats: mean +1.25%/day, volatility 5.58%, t = 2.45, p = 0.0142 — still significant; max drawdown 67.2%. Dec 7 fell to 452.00 (−0.46%), open 450.00, high 460.00, low 450.00, volume 9,246, turnover 4,211,732.50, 233 trades; verified the same way and merged Dec 7 (121 → 122 trading days). Merged stats: mean +1.24%/day, volatility 5.56%, t = 2.44, p = 0.0146 — still significant; max drawdown 67.4% (new trough Dec 7). Dec 8 fell to 445.00 (−1.55%), open 452.00, high 456.00, low 445.00, volume 17,292, turnover 7,783,789.40, 278 trades; verified the same way and merged Dec 8 (122 → 123 trading days). Merged stats: mean +1.21%/day, volatility 5.54%, t = 2.42, p = 0.0157 — still significant; max drawdown 67.9% (new trough Dec 8). Dec 9 rose to 446.40 (+0.31%), open 445.00, high 453.00, low 440.50, volume 12,134, turnover 5,427,932.20, 211 trades; verified the same way and merged Dec 9 (123 → 124 trading days). Merged stats: mean +1.21%/day, volatility 5.52%, t = 2.42, p = 0.0155 — still significant; max drawdown 67.9% (trough still Dec 8, 445.0). Dec 10 rose to 452.10 (+1.28%), open 440.00, high 462.80, low 440.00, volume 11,396, turnover 5,220,225.70, 224 trades; verified the same way and merged Dec 10 (124 → 125 trading days). Merged stats: mean +1.21%/day, volatility 5.50%, t = 2.44, p = 0.0146 — still significant; max drawdown 67.9% (trough still Dec 8, 445.0). Dec 11 rose to 455.10 (+0.66%), open 452.10, high 464.00, low 452.10, volume 13,990, turnover 6,402,799.70, 188 trades; verified the same way and merged Dec 11 (125 → 126 trading days). Merged stats: mean +1.20%/day, volatility 5.48%, t = 2.45, p = 0.0142 — still significant; max drawdown 67.9% (trough still Dec 8, 445.0).
-- Next step: the `nepsepy` client remains a candidate live source to test for future daily prices. The Dec 11 step re-ran the stats and ML on 126 trading days — the plain model still missed all 15 walk-forward up days (73.8% vs always-down 76.9%), and the balanced variant still only caught 4 of 15 with 15 false up calls (60.0%): the new day (Dec 11 up, third up day in a row) did not create a signal. Persistence scored 85.7% on the split, again from the Dec 9–11 up run, not a new signal. Full provenance, gaps and quirks: [`docs/data-notes.md`](./docs/data-notes.md).
+- **The dataset ends on Dec 14, 2026** (127 trading days). Later closes have not been added yet.
+- **The YONEPSE feed stalls.** It stood still at Nov 6, jumped to Dec 9 in mid-December, then stopped again. The daily sync adds nothing while the feed is stale, and the workflow run shows a warning when that happens.
+- **Closes from Nov 13 to Dec 14 were added by hand** in the `hfin_backfill_*.csv` batches. Those up to Dec 11 were checked against two sources (StockNepals and HamroShare); no such check is recorded for Dec 14.
+- **August and September 2026 are missing**, cause unknown. The fall from 720 to 550.5 across that gap (-23.5%) is counted as one "daily" return, which affects the statistics below.
+- **NEPSE has traded Mon-Fri, 11 AM-3 PM, since Apr 6, 2026** (Sun-Thu before).
+
+Batch-by-batch details, holidays and known quirks: [`docs/data-notes.md`](./docs/data-notes.md).
 
 ---
 
 ## 💡 Key Research Findings
 
-1. **Pre-Event Speculation:** The stock price surged 2.3× *before* the government was formally sworn in—the market priced political anticipation rather than earnings fundamentals.
-2. **Distribution Signal at Peak:** April 20 recorded the highest single-day volume (292,797 shares) right at the price peak, matching a classic institutional distribution pattern into retail momentum buying.
-3. **Thin-Float Behavior:** Normal daily trading volume was 10,000–40,000 shares; daily return volatility is 5.48% (full-sample standard deviation over 125 daily returns), confirming thin-float manipulation susceptibility. Largest peak-to-trough drawdown: 67.9% (Apr 21 peak NPR 1,386 → Dec 8 trough NPR 445.0).
-4. **Sentiment Driven:** Movement was driven by sentiment surrounding Nepal's first majority government since 1999 rather than changes in hotel revenue or tourism fundamentals.
+1. **The climb looks like a price limit, not normal trading.** The stock rose on 25 sessions in a row (Mar 16 to Apr 21), and 24 of those rises were about 10% (the other was 15%). On 24 of the 25 it closed at the day's high. In the first nine sessions only about 200 shares a day changed hands, so very little trading set those prices.
+2. **The swearing-in did not start the rise.** The price had already gone up 2.1x (122.9 to 262.9) by the last session before Mar 27, and it kept climbing about 10% a day afterwards. The timing fits political optimism, but this data cannot show that politics caused it: there is no comparison with other NEPSE stocks or the index.
+3. **Volume arrived at the top.** The busiest day (292,797 shares, Apr 20) was the session before the peak close, and volume stayed high as the price fell. That is what early holders selling to late buyers would look like, but the data does not say who traded.
+4. **The average daily return misleads.** It is +1.18% (volatility 5.46%, t = 2.43, p = 0.015, 126 returns), yet the stock has lost 67.6% since its peak: the average comes from the limit-up run. The t-test also assumes independent days, which 25 rises in a row clearly break. Leaving out the Aug-Sep gap return gives +1.38% and 5.01%.
 
 ---
 
