@@ -14,12 +14,8 @@ df.columns = ['Date','Close','High','Low','Volume','TradedValue','Trades']
 df = df.sort_values('Date').reset_index(drop=True)
 
 # Coerce numeric columns and filter non-trading days
-df['Close'] = pd.to_numeric(df['Close'], errors='coerce')
-df['High'] = pd.to_numeric(df['High'], errors='coerce')
-df['Low'] = pd.to_numeric(df['Low'], errors='coerce')
-df['Volume'] = pd.to_numeric(df['Volume'], errors='coerce')
-df['TradedValue'] = pd.to_numeric(df['TradedValue'], errors='coerce')
-df['Trades'] = pd.to_numeric(df['Trades'], errors='coerce')
+numeric = ['Close', 'High', 'Low', 'Volume', 'TradedValue', 'Trades']
+df[numeric] = df[numeric].apply(pd.to_numeric, errors='coerce')
 df = df.dropna(subset=['Close']).reset_index(drop=True)
 
 df['MA7']         = df['Close'].rolling(7).mean()
