@@ -16,6 +16,8 @@ import sqlite3
 from itertools import pairwise
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS hfin_prices (
     business_date TEXT PRIMARY KEY,
@@ -159,12 +161,12 @@ def main():
     """Build the database from the CSV and optionally print a summary."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--csv", default="hfin_stock_data.csv",
-        help="source CSV (default: hfin_stock_data.csv)",
+        "--csv", default=ROOT / "hfin_stock_data.csv",
+        help="source CSV (default: hfin_stock_data.csv next to this script)",
     )
     parser.add_argument(
-        "--db", default="hfin.db",
-        help="SQLite file to build (default: hfin.db)",
+        "--db", default=ROOT / "hfin.db",
+        help="SQLite file to build (default: hfin.db next to this script)",
     )
     parser.add_argument(
         "--summary", action="store_true",
