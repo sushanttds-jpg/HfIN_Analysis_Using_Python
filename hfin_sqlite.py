@@ -121,6 +121,33 @@ def monthly_avg_close(db_path):
         return conn.execute(MONTHLY_AVG_SQL).fetchall()
 
 
+# LAG looks one row back, so each day can be compared with the trading day before it.
+# Days after a long hole in the data are left out: that change is not a daily move.
+MOVES_SQL = """
+WITH days AS (
+    SELECT business_date, close,
+           LAG(close) OVER (ORDER BY business_date) AS previous_close,
+           LAG(business_date) OVER (ORDER BY business_date) AS previous_date
+    FROM hfin_prices
+)
+SELECT business_date, ROUND((close / previous_close - 1) * 100, 2) AS change_pct
+FROM days
+WHERE previous_close IS NOT NULL
+  AND julianday(business_date) - julianday(previous_date) <= ?
+ORDER BY change_pct
+"""
+
+
+def biggest_moves(db_path, top=3, max_gap_days=14):
+    """The largest one-day falls and rises, as (date, change %) pairs, biggest first."""
+    with sqlite3.connect(db_path) as conn:
+        moves = conn.execute(MOVES_SQL, (max_gap_days,)).fetchall()
+    return {
+        "falls": [move for move in moves[:top] if move[1] < 0],
+        "rises": [move for move in moves[::-1][:top] if move[1] > 0],
+    }
+
+
 STREAK_SQL = "SELECT business_date, close FROM hfin_prices ORDER BY business_date"
 
 
@@ -195,6 +222,9 @@ def main():
                 f"Longest up run: {up_streak['days']} days, "
                 f"{up_streak['start_date']} to {up_streak['end_date']}"
             )
+        for name, moves in biggest_moves(args.db).items():
+            text = ", ".join(f"{date} ({change:+.2f}%)" for date, change in moves)
+            print(f"Biggest daily {name}: {text}")
         for month, avg in monthly_avg_close(args.db):
             print(f"  {month}: avg close NPR {avg}")
 

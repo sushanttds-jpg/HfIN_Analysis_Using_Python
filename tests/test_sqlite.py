@@ -1,11 +1,14 @@
 """Tests for hfin_sqlite storage and queries."""
 
 import csv
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from hfin_sqlite import (
+    SCHEMA,
+    biggest_moves,
     load_csv_to_db,
     longest_down_streak,
     longest_up_streak,
@@ -176,6 +179,29 @@ class TestLongestUpStreak(unittest.TestCase):
                 longest_up_streak(db_path),
                 {"days": 0, "start_date": None, "end_date": None},
             )
+
+
+class TestBiggestMoves(unittest.TestCase):
+    def _db(self, tmp, rows):
+        db_path = Path(tmp) / "moves.db"
+        with sqlite3.connect(db_path) as conn:
+            conn.executescript(SCHEMA)
+            conn.executemany("INSERT INTO hfin_prices (business_date, close) VALUES (?, ?)", rows)
+        return db_path
+
+    def test_rises_and_falls_biggest_first(self):
+        rows = [("2026-03-15", 100), ("2026-03-16", 110), ("2026-03-17", 88), ("2026-03-18", 92.4),
+                ("2026-03-19", 87.78)]
+        with tempfile.TemporaryDirectory() as tmp:
+            moves = biggest_moves(self._db(tmp, rows), top=2)
+        self.assertEqual(moves["rises"], [("2026-03-16", 10.0), ("2026-03-18", 5.0)])
+        self.assertEqual(moves["falls"], [("2026-03-17", -20.0), ("2026-03-19", -5.0)])
+
+    def test_change_across_a_long_gap_is_not_a_daily_move(self):
+        rows = [("2026-07-30", 720), ("2026-10-06", 550), ("2026-10-07", 561)]
+        with tempfile.TemporaryDirectory() as tmp:
+            moves = biggest_moves(self._db(tmp, rows))
+        self.assertEqual(moves, {"falls": [], "rises": [("2026-10-07", 2.0)]})
 
 
 class TestRealDataset(unittest.TestCase):
