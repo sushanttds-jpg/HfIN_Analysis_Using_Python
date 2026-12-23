@@ -13,6 +13,7 @@ Usage:
 import argparse
 import csv
 import sqlite3
+from itertools import pairwise
 from pathlib import Path
 
 SCHEMA = """
@@ -121,64 +122,37 @@ def monthly_avg_close(db_path):
 STREAK_SQL = "SELECT business_date, close FROM hfin_prices ORDER BY business_date"
 
 
-def longest_down_streak(db_path):
-    """Longest run of consecutive down closes.
+def _longest_streak(db_path, is_streak_day):
+    """Longest run of trading days where is_streak_day(close, previous_close) is true.
 
-    A down day is a trading day whose close is below the previous
-    trading day's close. Returns {"days": n, "start_date": first down
-    close of the run, "end_date": last down close of the run}, or
-    {"days": 0, "start_date": None, "end_date": None} when no day
-    closed down.
+    Returns {"days": n, "start_date": first day of the run, "end_date": last
+    day of the run}, with None dates when no day matches.
     """
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(STREAK_SQL).fetchall()
     best = {"days": 0, "start_date": None, "end_date": None}
     run_start = None
     run_days = 0
-    for i in range(1, len(rows)):
-        if rows[i][1] < rows[i - 1][1]:
-            if run_days == 0:
-                run_start = rows[i][0]
-            run_days += 1
-            if run_days > best["days"]:
-                best = {
-                    "days": run_days,
-                    "start_date": run_start,
-                    "end_date": rows[i][0],
-                }
-        else:
+    for (_, previous), (date, close) in pairwise(rows):
+        if not is_streak_day(close, previous):
             run_days = 0
+            continue
+        if run_days == 0:
+            run_start = date
+        run_days += 1
+        if run_days > best["days"]:
+            best = {"days": run_days, "start_date": run_start, "end_date": date}
     return best
+
+
+def longest_down_streak(db_path):
+    """Longest run of closes below the previous trading day's close."""
+    return _longest_streak(db_path, lambda close, previous: close < previous)
 
 
 def longest_up_streak(db_path):
-    """Longest run of consecutive up closes.
-
-    An up day is a trading day whose close is above the previous
-    trading day's close. Returns {"days": n, "start_date": first up
-    close of the run, "end_date": last up close of the run}, or
-    {"days": 0, "start_date": None, "end_date": None} when no day
-    closed up. The mirror of longest_down_streak, same shape.
-    """
-    with sqlite3.connect(db_path) as conn:
-        rows = conn.execute(STREAK_SQL).fetchall()
-    best = {"days": 0, "start_date": None, "end_date": None}
-    run_start = None
-    run_days = 0
-    for i in range(1, len(rows)):
-        if rows[i][1] > rows[i - 1][1]:
-            if run_days == 0:
-                run_start = rows[i][0]
-            run_days += 1
-            if run_days > best["days"]:
-                best = {
-                    "days": run_days,
-                    "start_date": run_start,
-                    "end_date": rows[i][0],
-                }
-        else:
-            run_days = 0
-    return best
+    """Longest run of closes above the previous trading day's close."""
+    return _longest_streak(db_path, lambda close, previous: close > previous)
 
 
 def main():
