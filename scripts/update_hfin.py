@@ -193,6 +193,11 @@ def warn_if_feed_is_stale(record_date: str, today: date | None = None, max_days:
     return msg
 
 
+def is_weekend(date_str: str) -> bool:
+    """NEPSE has traded Monday to Friday since Apr 6, 2026, so a Saturday or Sunday record is a mistake."""
+    return date.fromisoformat(date_str).weekday() >= 5  # Monday is 0, Saturday 5, Sunday 6
+
+
 def read_existing_csv(csv_path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """
     Read the existing CSV, separating comment lines and header from data rows.
@@ -269,6 +274,12 @@ def update_hfin_csv(
     if record_date in existing_dates:
         msg = f"Record for date {record_date} already exists in CSV. No duplicate added."
         logger.info(msg)
+        return False, msg
+
+    # The date comes from when the feed was refreshed, which can be a day with no trading.
+    if is_weekend(record_date):
+        msg = f"Skipped {record_date}: it is a weekend, so the feed is repeating an older trading day."
+        logger.warning(msg)
         return False, msg
 
     # Finalization check
@@ -445,7 +456,7 @@ def main() -> None:
         print(f"\nResult: {message}")
         if success:
             sys.exit(0)
-        elif "already exists" in message:
+        elif "already exists" in message or message.startswith("Skipped"):
             # No new data available yet — not an error, just nothing to do.
             logger.info("No new data from feed; exiting cleanly.")
             sys.exit(0)

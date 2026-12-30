@@ -143,6 +143,24 @@ class TestHfinUpdater(unittest.TestCase):
         # File must remain untouched
         self.assertEqual(self.csv_path.read_text(encoding="utf-8"), initial_content)
 
+    def run_with_feed(self, **changes):
+        """Run the updater on the sample HFIN record with some fields changed."""
+        feed = [{**SAMPLE_VALID_FEED[0], **changes}]
+        answers = {"status.json": SAMPLE_STATUS_CLOSED, "manifest.json": SAMPLE_MANIFEST_FINAL}
+        with patch("scripts.update_hfin.fetch_json",
+                   side_effect=lambda url, timeout=15: answers.get(url.rsplit("/", 1)[-1], feed)):
+            return update_hfin_csv(self.csv_path)
+
+    def test_weekend_record_is_skipped(self):
+        before = self.csv_path.read_text(encoding="utf-8")
+        for day in ("2026-10-10", "2026-10-11"):  # Saturday, Sunday
+            with self.subTest(day=day):
+                success, msg = self.run_with_feed(last_updated=f"{day}T10:00:00")
+                self.assertFalse(success)
+                self.assertTrue(msg.startswith("Skipped"))
+        self.assertEqual(self.csv_path.read_text(encoding="utf-8"), before)
+        self.assertTrue(self.run_with_feed(last_updated="2026-10-09T15:00:00")[0])  # Friday is fine
+
     def test_stale_feed_warning(self):
         with patch("builtins.print") as fake_print:
             self.assertIsNone(warn_if_feed_is_stale("2026-12-18", today=date(2026, 12, 21)))
