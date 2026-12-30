@@ -161,6 +161,18 @@ class TestHfinUpdater(unittest.TestCase):
         self.assertEqual(self.csv_path.read_text(encoding="utf-8"), before)
         self.assertTrue(self.run_with_feed(last_updated="2026-10-09T15:00:00")[0])  # Friday is fine
 
+    def test_old_numbers_with_a_new_date_are_skipped(self):
+        old = {"ltp": 720.0, "high": 722.0, "low": 668.8, "volume": 22713, "turnover": 16114369, "trades": 527}
+        success, msg = self.run_with_feed(**old, last_updated="2026-08-03T15:00:00")  # a Monday
+        self.assertFalse(success)
+        self.assertIn("same numbers as 2026-07-31", msg)
+        # One more trade is enough to make it a real new day.
+        self.assertTrue(self.run_with_feed(**{**old, "trades": 528}, last_updated="2026-08-03T15:00:00")[0])
+
+    def test_market_closed_row_is_not_compared(self):
+        record_holiday(self.csv_path, "2026-10-05")
+        self.assertTrue(self.run_with_feed()[0])
+
     def test_stale_feed_warning(self):
         with patch("builtins.print") as fake_print:
             self.assertIsNone(warn_if_feed_is_stale("2026-12-18", today=date(2026, 12, 21)))

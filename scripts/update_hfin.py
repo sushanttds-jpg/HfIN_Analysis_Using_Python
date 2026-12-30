@@ -198,6 +198,17 @@ def is_weekend(date_str: str) -> bool:
     return date.fromisoformat(date_str).weekday() >= 5  # Monday is 0, Saturday 5, Sunday 6
 
 
+def same_numbers(row_a: dict[str, str], row_b: dict[str, str]) -> bool:
+    """True when two rows match in everything except the date."""
+    def numbers(row: dict[str, str]) -> list[float]:
+        return [float(value) for column, value in row.items() if column != "BUSINESS DATE"]
+
+    try:
+        return numbers(row_a) == numbers(row_b)
+    except ValueError:  # a MARKET CLOSED row has no numbers to compare
+        return False
+
+
 def read_existing_csv(csv_path: Path) -> tuple[list[str], list[dict[str, str]]]:
     """
     Read the existing CSV, separating comment lines and header from data rows.
@@ -300,6 +311,12 @@ def update_hfin_csv(
         "TOTAL TRADED VALUE": format_price_num(validated["turnover"]),
         "TOTAL TRADES": str(validated["trades"])
     }
+
+    # Price, volume, turnover and trades never all match on two real days: this is old data with a new date.
+    if existing_rows and same_numbers(new_row, existing_rows[0]):
+        msg = f"Skipped {record_date}: same numbers as {existing_rows[0]['BUSINESS DATE']}, so it is not a new day."
+        logger.warning(msg)
+        return False, msg
 
     if dry_run:
         msg = (f"[DRY-RUN] Would prepend row for {record_date}: "
